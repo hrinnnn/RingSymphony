@@ -71,6 +71,10 @@ let deltas = []
 // Right-hand ring beats only, for the automatic 延迟补偿 adjustment: keyboard and mouse hits go
 // through a different path and must not steer a correction meant for the ring pipeline.
 let ringDeltas = []
+// A left-hand cue that just failed, kept only long enough for the stage to flash it red.
+let missFlash = null
+// How long that flash lives. Short enough that it never overlaps the next cue.
+const MISS_FLASH_SECONDS = 0.45
 let mode = "home"
 let dynamics = 1
 let pointer = null
@@ -194,7 +198,17 @@ function scoreCue(cue, kind, delta, reason) {
   }
   tallyEl.textContent = String(counts.perfect * 100 + counts.good * 50).padStart(4, "0")
   lane.hit(cue, kind, delta, reason)
-  if (kind === "miss") return
+  if (kind === "miss") {
+    // A missed point or circle is the one thing the player can still learn from, so
+    // show it: the stage flashes those musicians red for a moment, then goes quiet.
+    if (cue.kind === "cue" || cue.kind === "circle") {
+      missFlash = {
+        parts: cue.kind === "circle" ? [...cue.parts] : [cue.part],
+        until: performance.now() / 1000 + MISS_FLASH_SECONDS,
+      }
+    }
+    return
+  }
   if (cue.kind === "cue") setPart(cue.part, true)
   if (cue.kind === "circle") {
     cue.parts.forEach((part) => setPart(part, true))
@@ -1066,7 +1080,10 @@ function loop() {
   for (const cue of cues) {
     const ringCue = (cue.hand !== "left" && rightRing) || (cue.hand !== "right" && leftRing)
     const grace = (ringCue ? RING_GESTURE_GRACE[cue.kind] ?? 0.5 : LATE_GRACE) + delay
-    const openUntil = (cue.until ?? cue.time + GOOD) + grace
+    const openUntil = (cue.kind === "cue" ? cue.time + GOOD : cue.until ?? cue.time + GOOD) + grace
+    // The bar and the spotlights live exactly as long as the cue can still succeed,
+    // so a miss clears them on the same frame it is scored.
+    cue.openUntil = openUntil
     if (!cue.result && now > openUntil) {
       const single = cue.hits?.left || cue.hits?.right
       if (single) scoreCue(cue, "good", single.delta, single.reason)
@@ -1096,20 +1113,20 @@ function loop() {
   for (const cue of cues) {
     if (cue.kind === "cue" && !pointCues.has(cue.part)) {
       const start = Math.max(0, cue.time - warn)
-      const end = cue.result ? cue.time + 0.16 : cue.until ?? cue.time + 0.4
+      const end = cue.result ? cue.time + 0.16 : cue.openUntil ?? cue.time + 0.4
       if (cue.result !== "miss" && now >= start && now <= end) {
         pointCues.set(cue.part, Math.min(1, (now - start) / (cue.time - start)))
       }
     }
     if (cue.result || cue.kind === "beat") continue
     const early = gestureLead(cue)
-    if (now < cue.time - early || now > (cue.until ?? cue.time + 0.4)) continue
+    if (now < cue.time - early || now > (cue.openUntil ?? cue.until ?? cue.time + 0.4)) continue
     for (const part of gestureParts(cue)) pending.set(part, "in")
   }
   const soon = cues.find((cue) => {
     if (cue.result || cue.kind === "beat") return false
     const early = gestureLead(cue)
-    return now >= cue.time - early && now <= (cue.until ?? cue.time + 0.4)
+    return now >= cue.time - early && now <= (cue.openUntil ?? cue.until ?? cue.time + 0.4)
   })
   const hand = handLift()
   const early = soon ? gestureLead(soon) : warn
@@ -1130,8 +1147,10 @@ function loop() {
   const selected = new Set()
   if (aimed) selected.add(aimed)
   const beatPhase = conductingBeat % 1
+  const wall = performance.now() / 1000
+  if (missFlash && missFlash.until <= wall) missFlash = null
   world.syncBeats?.(now, cues, beatStep)
-  world.update(now, playing, { selected, pending, pointCues, prompt, score: scoreLine, dynamics: currentDynamics(), beatPhase, arrive })
+  world.update(now, playing, { selected, pending, pointCues, prompt, score: scoreLine, dynamics: currentDynamics(), beatPhase, arrive, miss: missFlash })
 }
 
 // In the levels, a hand that has a streaming ring is driven by the ring only; keyboard and mouse take over otherwise.

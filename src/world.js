@@ -748,8 +748,8 @@ export function createWorld(canvas, laneCanvas) {
   // own head so the cue points at a person rather than at the middle of a section.
   // A bobbing crystal over a short soft beam reads as a spotlight landing on a player.
   const HEAD_ORIGIN = 1.31   // body-space height of the head group
-  const HEAD_TOP = 0.2       // head-group origin up to the top of the hair
-  const MARKER_GAP = 0.42    // clear air between the hair and the beam
+  const HEAD_TOP = 0.19      // head-group origin up to the top of the hair
+  const MARKER_GAP = 0.22    // clear air between the hair and the crystal
   const markerGemGeo = new THREE.OctahedronGeometry(0.085, 0)
   const markerHaloGeo = new THREE.TorusGeometry(0.135, 0.0065, 6, 24)
   const markerBeamGeo = new THREE.CylinderGeometry(0.012, 0.075, 1, 14, 1, true)
@@ -815,15 +815,23 @@ export function createWorld(canvas, laneCanvas) {
   hitLine.receiveShadow = false
   hitGlow.receiveShadow = false
   const BEAT_ROT = { up: 0, right: -Math.PI / 2, down: Math.PI, left: Math.PI / 2 }
+  // Aura for the one arrow that shares its beat with a left-hand section cue.
+  const arrowAuraGeo = new THREE.RingGeometry(0.56, 0.665, 40)
+  const arrowAuraMat = glow(0xffcf7a, 0.85)
   function makeArrow(overlay = false) {
     const group = new THREE.Group()
     const rim = mesh(group, arrowGeo, overlay ? beatRim : arrowRim)
     rim.scale.setScalar(1.18)
     rim.position.z = -0.02
     const face = mesh(group, arrowGeo, overlay ? beatFace : arrowFace)
+    const aura = mesh(group, arrowAuraGeo, arrowAuraMat.clone())
+    aura.position.z = -0.05
+    aura.material.blending = THREE.AdditiveBlending
+    aura.visible = false
+    group.userData.aura = aura
     rim.renderOrder = 0
     face.renderOrder = 1
-    for (const layer of [rim, face]) {
+    for (const layer of [rim, face, aura]) {
       layer.castShadow = false
       layer.receiveShadow = false
     }
@@ -877,7 +885,7 @@ export function createWorld(canvas, laneCanvas) {
   }
   let unitsPerPixel = 0.002
   let nearArrowPixels = 85
-  function placeArrow(group, hand, remain, lead, direction, slot) {
+  function placeArrow(group, hand, remain, lead, direction, slot, highlight = false) {
     const flight = beatFlight(hand, remain, lead)
     group.visible = true
     group.position.set(flight.x, flight.y, flight.z)
@@ -886,17 +894,29 @@ export function createWorld(canvas, laneCanvas) {
     group.scale.setScalar(unitsPerPixel * -flight.z * size / 0.66)
     group.children.forEach((layer, index) => { layer.renderOrder = 40 - slot * 2 + index })
     group.rotation.z = BEAT_ROT[direction] || 0
+    const aura = group.userData.aura
+    aura.visible = highlight
+    if (highlight) {
+      aura.scale.setScalar(1 + 0.06 * Math.sin(progress * 16))
+      aura.material.opacity = 0.5 + 0.4 * progress
+    }
   }
   function syncBeats(now, cues = [], beat = 0.6) {
     for (const group of flyers) group.visible = false
     const lead = Math.max(0.25, beat) * 2.75
     const visible = (cues || []).filter((cue) => cue.kind === "beat" && cue.direction && cue.time - now < lead && now <= cue.time)
+    // A left-hand section cue is charted on the bar line, on top of one of these
+    // arrows, so the arrow carrying the same time is the one to point with.
+    const pointTimes = (cues || [])
+      .filter((cue) => (cue.kind === "cue" || cue.kind === "circle") && cue.hand === "left" && cue.time !== undefined)
+      .map((cue) => cue.time)
     let slot = 0
     for (const cue of visible) {
+      const highlight = pointTimes.some((time) => Math.abs(time - cue.time) < 1e-6)
       for (const hand of beatHands(cue)) {
         if (slot >= flyers.length) break
         const remain = cue.time - now
-        placeArrow(flyers[slot], hand, remain, lead, cue.direction, slot)
+        placeArrow(flyers[slot], hand, remain, lead, cue.direction, slot, highlight)
         slot += 1
       }
     }
@@ -1011,6 +1031,8 @@ export function createWorld(canvas, laneCanvas) {
     const dt = Math.min(0.1, Math.max(0, t - lastFrame)); lastFrame = t
     const ensemble = chamber.visible ? chamberPlayers : players
     const { prompt: asked, pointCues } = sections
+    const miss = sections.miss && sections.miss.until > t ? sections.miss : null
+    const missLeft = miss ? Math.max(0, Math.min(1, (miss.until - t) / 0.45)) : 0
     const askedNames = asked ? (asked.parts === "all" ? sectionOrder : [].concat(asked.part || asked.parts || [])) : []
     animatePlayers(ensemble, seconds, playing, sections, t)
     for (const part of sectionOrder) {
@@ -1024,18 +1046,24 @@ export function createWorld(canvas, laneCanvas) {
       const pending = sections.pending.has(part)
       const pointing = pointCues?.has(part)
       const soloing = sections.solo?.has(part)
+      const flashing = miss?.parts.includes(part)
       const mood = Math.min(1.6, Math.max(0.55, sections.dynamics ?? 1))
       const energy = (mood - 0.55) / 1.05
       const pulse = Math.exp(-(sections.beatPhase ?? 0) * 6)
       const living = playing.has(part) ? 0.065 + energy * 0.12 + pulse * 0.08 : 0
       const entrance = entranceGlow(part, t)
       const prompted = askedNames.includes(part) ? (asked.kind === "swell" ? 0.2 + (asked.lift ?? asked.progress ?? 0) * 0.55 : 0.72) : 0
-      const target = Math.max(entrance * 0.64, pointing ? 0.42 : Math.max(prompted, pending ? 0.48 : selected ? 0.33 : soloing ? 0.4 : living))
+      const target = flashing ? 0.65 * missLeft : Math.max(entrance * 0.64, pointing ? 0.42 : Math.max(prompted, pending ? 0.48 : selected ? 0.33 : soloing ? 0.4 : living))
       disc.material.opacity = THREE.MathUtils.lerp(disc.material.opacity, target, 0.25)
       const ring = disc.userData.ring.material
-      ring.color.setHex(pointing || entrance > 0 ? 0xffdf95 : selected ? 0xfff1cd : 0xffffff)
-      const restingRing = playing.has(part) ? 0.18 + energy * 0.18 : 0
-      ring.opacity = Math.max(entrance, pointing ? 1 : selected || pending || prompted ? 0.8 : soloing ? 0.42 : restingRing)
+      if (flashing) {
+        ring.color.setHex(0xff4444)
+        ring.opacity = missLeft
+      } else {
+        ring.color.setHex(pointing || entrance > 0 ? 0xffdf95 : selected ? 0xfff1cd : 0xffffff)
+        const restingRing = playing.has(part) ? 0.18 + energy * 0.18 : 0
+        ring.opacity = Math.max(entrance, pointing ? 1 : selected || pending || prompted ? 0.8 : soloing ? 0.42 : restingRing)
+      }
       disc.scale.setScalar(pointing ? 1.27 : pending || selected ? 1.19 : playing.has(part) ? 1 + pulse * 0.08 : 1)
     })
     for (let i = notes.length - 1; i >= 0; i--) {
@@ -1142,27 +1170,38 @@ export function createWorld(canvas, laneCanvas) {
         shown.push(center)
       }
     })
-    targeted.forEach(({ person, progress }, slot) => {
+    // A failed left-hand cue gets a short red flash on the musicians it named.
+    if (miss) {
+      for (const part of miss.parts) {
+        if (!sectionOrder.includes(part)) continue
+        for (const person of playersOf(part)) targeted.push({ person, progress: undefined, missed: true })
+      }
+    }
+    targeted.forEach(({ person, progress, missed }, slot) => {
       const marker = targetMarkers[slot]
       if (!marker) return
-      const active = progress !== undefined
-      // Seat the marker on the player's fixed root, not the animated head: the head
-      // swings a few centimetres with every bow stroke and breath, which made the
-      // crystal shimmer. The root only moves when a player is repositioned.
+      const active = progress !== undefined && !missed
       const seatX = person.position.x
       const seatY = person.position.y + HEAD_ORIGIN + HEAD_TOP + MARKER_GAP
       const seatZ = person.position.z
-      const glide = marker.group.visible ? 1 - Math.exp(-dt * 12) : 1
+      // Snap into position on first appear; if already visible and tracking the
+      // same person, stay put (never lerp across to a different head).
+      const target = headScratch.set(seatX, seatY, seatZ)
+      if (!marker.group.visible || marker.group.position.distanceTo(target) > 0.5) {
+        marker.group.position.copy(target)
+      }
       marker.group.visible = true
-      marker.group.position.lerp(headScratch.set(seatX, seatY, seatZ), glide)
-      marker.group.scale.setScalar(THREE.MathUtils.lerp(marker.group.scale.x, active ? 1.35 : 1.15, glide))
+      marker.group.scale.setScalar(active ? 1.35 : 1.15)
       // One slow breath, a couple of pixels at most, so the cue still feels alive.
-      marker.crystal.position.y = THREE.MathUtils.lerp(marker.crystal.position.y, Math.sin(t * 0.9 + slot * 1.6) * 0.012, glide)
+      marker.crystal.position.y = Math.sin(t * 0.9 + slot * 1.6) * 0.012
       marker.gem.rotation.set(0.3, t * 0.7 + slot * 1.7, 0)
       marker.halo.quaternion.copy(camera.quaternion)
-      marker.gem.material.opacity = active ? 1 : 0.8
-      marker.halo.material.opacity = active ? 0.75 : 0.4
-      marker.beam.material.opacity = active ? 0.26 : 0.12
+      marker.gem.material.color.setHex(missed ? 0xff7a7a : 0xfff6df)
+      marker.halo.material.color.setHex(missed ? 0xff4d4d : 0xffe3a8)
+      marker.beam.material.color.setHex(missed ? 0xff4d4d : 0xffe3a8)
+      marker.gem.material.opacity = missed ? missLeft : active ? 1 : 0.8
+      marker.halo.material.opacity = missed ? missLeft * 0.8 : active ? 0.75 : 0.4
+      marker.beam.material.opacity = missed ? missLeft * 0.3 : active ? 0.26 : 0.12
     })
     for (let i = targeted.length; i < targetMarkers.length; i++) targetMarkers[i].group.visible = false
     if (asked?.kind === "circle" && shown.length >= 2) {
