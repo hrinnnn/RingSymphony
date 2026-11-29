@@ -744,25 +744,38 @@ export function createWorld(canvas, laneCanvas) {
       light.intensity = THREE.MathUtils.lerp(light.intensity, target, 1 - Math.exp(-dt * 8))
     }
   }
-  const beacons = sectionOrder.map(() => {
+  // Target markers: one small light per targeted musician, seated just above their
+  // own head so the cue points at a person rather than at the middle of a section.
+  // A bobbing crystal over a short soft beam reads as a spotlight landing on a player.
+  const HEAD_ORIGIN = 1.31   // body-space height of the head group
+  const HEAD_TOP = 0.2       // head-group origin up to the top of the hair
+  const MARKER_GAP = 0.42    // clear air between the hair and the beam
+  const markerGemGeo = new THREE.OctahedronGeometry(0.085, 0)
+  const markerHaloGeo = new THREE.TorusGeometry(0.135, 0.0065, 6, 24)
+  const markerBeamGeo = new THREE.CylinderGeometry(0.012, 0.075, 1, 14, 1, true)
+  function makeTargetMarker() {
     const group = new THREE.Group()
-    const gem = mesh(group, new THREE.OctahedronGeometry(0.16, 0), glow(0xfff1cc, 1), 0, 0.22, 0)
-    const stem = mesh(group, new THREE.CylinderGeometry(0.02, 0.02, 0.55, 8), glow(0xe6c98a, 0.95), 0, -0.18, 0)
-    gem.castShadow = false
-    stem.castShadow = false
-    gem.receiveShadow = false
-    stem.receiveShadow = false
+    group.name = "Target marker"
+    const beam = mesh(group, markerBeamGeo, glow(0xffe3a8, 0.14))
+    const crystal = new THREE.Group()
+    group.add(crystal)
+    const gem = mesh(crystal, markerGemGeo, glow(0xfff6df, 0.95))
+    const halo = mesh(crystal, markerHaloGeo, glow(0xffe3a8, 0.5))
+    for (const piece of [beam, gem, halo]) {
+      piece.castShadow = false
+      piece.receiveShadow = false
+      piece.material.fog = false
+      piece.renderOrder = 6
+    }
+    beam.material.blending = THREE.AdditiveBlending
+    beam.position.y = -MARKER_GAP / 2
+    beam.scale.set(1, MARKER_GAP, 1)
     group.visible = false
     scene.add(group)
-    return group
-  })
-  const shafts = sectionOrder.map(() => {
-    const shaft = mesh(scene, new THREE.CylinderGeometry(0.035, 0.09, 1, 8), glow(0xffe3a8, 0.36))
-    shaft.castShadow = false
-    shaft.receiveShadow = false
-    shaft.visible = false
-    return shaft
-  })
+    return { group, beam, crystal, gem, halo }
+  }
+  // 13 players in the full orchestra, so a pool of 16 covers every section at once.
+  const targetMarkers = Array.from({ length: 16 }, makeTargetMarker)
   const arch = mesh(scene, new THREE.TorusGeometry(1, 0.055, 8, 32, Math.PI), glow(0xfff1cc, 0.96))
   arch.castShadow = false
   arch.receiveShadow = false
@@ -847,7 +860,7 @@ export function createWorld(canvas, laneCanvas) {
   }
   const meter = createMeter("Gesture meter")
   const pointMeters = sectionOrder.map(part => createMeter(`Point cue: ${part}`))
-  const meterLift = new THREE.Vector3()
+  const headScratch = new THREE.Vector3()
   function updateMeter({ group, fill, head }, center, progress) {
     group.visible = true
     group.position.copy(center)
@@ -990,6 +1003,7 @@ export function createWorld(canvas, laneCanvas) {
     swellSign.visible = false
     meter.group.visible = false
     for (const pointMeter of pointMeters) pointMeter.group.visible = false
+    for (const marker of targetMarkers) marker.group.visible = false
   }
   const NO_SECTIONS = { selected: new Set(), pending: new Map(), solo: null }
   function update(seconds, playing, sections = NO_SECTIONS) {
@@ -1102,48 +1116,53 @@ export function createWorld(canvas, laneCanvas) {
     })
     const marked = new Set([...sections.pending.keys(), ...askedNames])
     const placements = chamber.visible ? chamberLighting : orchestraLighting
-    meterLift.set(0, 1.32, 0).applyQuaternion(camera.quaternion)
     const shown = []
+    const targeted = []
+    const playersOf = part => ensemble.filter(person => person.userData.part === part)
     sectionOrder.forEach((part, index) => {
-      const beacon = beacons[index]
-      const shaft = shafts[index]
       const pointMeter = pointMeters[index]
       const progress = pointCues?.get(part)
       pointMeter.group.visible = false
       const center = placements.get(part).center
       if (progress !== undefined) {
-        const anchor = center.clone().add(meterLift)
-        anchor.y += 1.4
-        updateMeter(pointMeter, anchor, progress)
-        beacon.visible = shaft.visible = true
-        beacon.position.copy(anchor)
-        beacon.position.y += 0.19 + Math.sin(t * 3 + index) * 0.065
-        beacon.rotation.x = 0
-        beacon.scale.setScalar(1.45 + Math.sin(t * 4 + index) * 0.09)
-        shaft.position.set(center.x, center.y + 1.55, center.z)
-        shaft.scale.set(1, 1.45, 1)
+        // The gesture meter floats just above the tallest head in the section,
+        // so it belongs to the group instead of hovering near the ceiling.
+        let ceiling = center.y + 1.1
+        for (const person of playersOf(part)) {
+          ceiling = Math.max(ceiling, person.position.y + HEAD_ORIGIN + HEAD_TOP + 0.75)
+        }
+        updateMeter(pointMeter, headScratch.set(center.x, ceiling, center.z), progress)
+        for (const person of playersOf(part)) targeted.push({ person, progress })
         return
       }
-      if (!marked.has(part)) {
-        beacon.visible = false
-        shaft.visible = false
-        return
-      }
-      const swelling = asked?.kind === "swell"
-      if (swelling) {
-        beacon.visible = false
-        shaft.visible = false
-      } else {
-        beacon.visible = true
-        beacon.position.set(center.x, center.y + 2.35 + Math.sin(t * 3 + index) * 0.07, center.z)
-        beacon.rotation.x = asked?.kind === "cut" ? Math.PI : 0
-        beacon.scale.setScalar(1.5 + Math.sin(t * 4 + index) * 0.12)
-        shaft.visible = asked?.kind !== "cut"
-        shaft.scale.set(1, 1.4, 1)
-        shaft.position.set(center.x, center.y + 1.55, center.z)
+      if (marked.has(part) && asked?.kind !== "swell") {
+        for (const person of playersOf(part)) targeted.push({ person, progress: undefined })
       }
       shown.push(center)
     })
+    targeted.forEach(({ person, progress }, slot) => {
+      const marker = targetMarkers[slot]
+      if (!marker) return
+      const active = progress !== undefined
+      // Seat the marker on the player's fixed root, not the animated head: the head
+      // swings a few centimetres with every bow stroke and breath, which made the
+      // crystal shimmer. The root only moves when a player is repositioned.
+      const seatX = person.position.x
+      const seatY = person.position.y + HEAD_ORIGIN + HEAD_TOP + MARKER_GAP
+      const seatZ = person.position.z
+      const glide = marker.group.visible ? 1 - Math.exp(-dt * 12) : 1
+      marker.group.visible = true
+      marker.group.position.lerp(headScratch.set(seatX, seatY, seatZ), glide)
+      marker.group.scale.setScalar(THREE.MathUtils.lerp(marker.group.scale.x, active ? 1.35 : 1.15, glide))
+      // One slow breath, a couple of pixels at most, so the cue still feels alive.
+      marker.crystal.position.y = THREE.MathUtils.lerp(marker.crystal.position.y, Math.sin(t * 0.9 + slot * 1.6) * 0.012, glide)
+      marker.gem.rotation.set(0.3, t * 0.7 + slot * 1.7, 0)
+      marker.halo.quaternion.copy(camera.quaternion)
+      marker.gem.material.opacity = active ? 1 : 0.8
+      marker.halo.material.opacity = active ? 0.75 : 0.4
+      marker.beam.material.opacity = active ? 0.26 : 0.12
+    })
+    for (let i = targeted.length; i < targetMarkers.length; i++) targetMarkers[i].group.visible = false
     if (asked?.kind === "circle" && shown.length >= 2) {
       const left = shown.reduce((best, spot) => spot.x < best.x ? spot : best)
       const right = shown.reduce((best, spot) => spot.x > best.x ? spot : best)
@@ -1158,10 +1177,6 @@ export function createWorld(canvas, laneCanvas) {
       const center = shown.reduce((sum, spot) => sum.add(spot), new THREE.Vector3()).multiplyScalar(1 / shown.length)
       center.y += 2.85
       updateMeter(meter, center, arrive)
-      if (shown.length === 1) {
-        const only = sectionOrder.findIndex((part) => placements.get(part).center === shown[0])
-        if (beacons[only].visible) beacons[only].position.copy(center).add(new THREE.Vector3(0.675, 0, 0))
-      }
     } else meter.group.visible = false
     const targets = asked?.kind === "swell" ? ensemble.filter(person => askedNames.includes(person.userData.part)) : []
     if (asked?.kind === "swell" && targets.length) {
