@@ -1135,10 +1135,12 @@ export function createWorld(canvas, laneCanvas) {
         for (const person of playersOf(part)) targeted.push({ person, progress })
         return
       }
-      if (marked.has(part) && asked?.kind !== "swell") {
-        for (const person of playersOf(part)) targeted.push({ person, progress: undefined })
+      if (marked.has(part)) {
+        if (asked?.kind !== "swell") {
+          for (const person of playersOf(part)) targeted.push({ person, progress: undefined })
+        }
+        shown.push(center)
       }
-      shown.push(center)
     })
     targeted.forEach(({ person, progress }, slot) => {
       const marker = targetMarkers[slot]
