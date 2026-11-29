@@ -753,13 +753,6 @@ export function createWorld(canvas, laneCanvas) {
   const markerGemGeo = new THREE.OctahedronGeometry(0.085, 0)
   const markerHaloGeo = new THREE.TorusGeometry(0.135, 0.0065, 6, 24)
   const markerBeamGeo = new THREE.CylinderGeometry(0.012, 0.075, 1, 14, 1, true)
-  const markerContactGeo = new THREE.RingGeometry(0.05, 0.078, 24)
-  // Contact tuning. One pooled light follows the active cue, so a section of five
-  // violins costs a single extra light rather than five.
-  const CONTACT_LIGHT_INTENSITY = 3.2   // candela at the head; raise for a hotter pool
-  const CONTACT_LIGHT_DISTANCE = 1.25   // metres before the falloff dies out
-  const CONTACT_LIGHT_HEIGHT = 0.34     // above the crown, so hair and shoulders catch it
-  const CONTACT_RING_OPACITY = 0.9      // set to 0 to keep the light without the decal
   function makeTargetMarker() {
     const group = new THREE.Group()
     group.name = "Target marker"
@@ -768,31 +761,21 @@ export function createWorld(canvas, laneCanvas) {
     group.add(crystal)
     const gem = mesh(crystal, markerGemGeo, glow(0xfff6df, 0.95))
     const halo = mesh(crystal, markerHaloGeo, glow(0xffe3a8, 0.5))
-    // The decal where the beam meets the hair, so the cone has a contact point.
-    const contact = mesh(group, markerContactGeo, glow(0xfff3d6, CONTACT_RING_OPACITY))
-    for (const piece of [beam, gem, halo, contact]) {
+    for (const piece of [beam, gem, halo]) {
       piece.castShadow = false
       piece.receiveShadow = false
       piece.material.fog = false
       piece.renderOrder = 6
     }
-    contact.rotation.x = -Math.PI / 2
-    contact.position.y = -MARKER_GAP + 0.006
     beam.material.blending = THREE.AdditiveBlending
-    contact.material.blending = THREE.AdditiveBlending
     beam.position.y = -MARKER_GAP / 2
     beam.scale.set(1, MARKER_GAP, 1)
     group.visible = false
     scene.add(group)
-    return { group, beam, crystal, gem, halo, contact, alpha: 0 }
+    return { group, beam, crystal, gem, halo }
   }
   // 13 players in the full orchestra, so a pool of 16 covers every section at once.
   const targetMarkers = Array.from({ length: 16 }, makeTargetMarker)
-  // Always in the scene at zero intensity: adding or removing a light would force
-  // every material to recompile mid-song.
-  const contactLight = new THREE.PointLight(0xffe0b0, 0, CONTACT_LIGHT_DISTANCE, 2)
-  contactLight.castShadow = false
-  scene.add(contactLight)
   const arch = mesh(scene, new THREE.TorusGeometry(1, 0.055, 8, 32, Math.PI), glow(0xfff1cc, 0.96))
   arch.castShadow = false
   arch.receiveShadow = false
@@ -1163,53 +1146,25 @@ export function createWorld(canvas, laneCanvas) {
       const marker = targetMarkers[slot]
       if (!marker) return
       const active = progress !== undefined
+      // Seat the marker on the player's fixed root, not the animated head: the head
+      // swings a few centimetres with every bow stroke and breath, which made the
+      // crystal shimmer. The root only moves when a player is repositioned.
       const seatX = person.position.x
       const seatY = person.position.y + HEAD_ORIGIN + HEAD_TOP + MARKER_GAP
       const seatZ = person.position.z
-      // Snap position instantly on first appear; never lerp the position.
-      if (!marker.group.visible) {
-        marker.group.position.set(seatX, seatY, seatZ)
-        marker.group.scale.setScalar(active ? 1.35 : 1.15)
-        marker.crystal.position.y = 0
-        marker.alpha = 0
-      }
+      const glide = marker.group.visible ? 1 - Math.exp(-dt * 12) : 1
       marker.group.visible = true
-      // Fade in quickly (16/s), fade out a bit slower (10/s) so it dissolves.
-      marker.alpha = THREE.MathUtils.lerp(marker.alpha, 1, 1 - Math.exp(-dt * 16))
-      const a = marker.alpha
-      // Slow bob — a couple of pixels max so the cue stays alive.
-      marker.crystal.position.y = Math.sin(t * 0.9 + slot * 1.6) * 0.012
+      marker.group.position.lerp(headScratch.set(seatX, seatY, seatZ), glide)
+      marker.group.scale.setScalar(THREE.MathUtils.lerp(marker.group.scale.x, active ? 1.35 : 1.15, glide))
+      // One slow breath, a couple of pixels at most, so the cue still feels alive.
+      marker.crystal.position.y = THREE.MathUtils.lerp(marker.crystal.position.y, Math.sin(t * 0.9 + slot * 1.6) * 0.012, glide)
       marker.gem.rotation.set(0.3, t * 0.7 + slot * 1.7, 0)
       marker.halo.quaternion.copy(camera.quaternion)
-      marker.gem.material.opacity = (active ? 1 : 0.8) * a
-      marker.halo.material.opacity = (active ? 0.75 : 0.4) * a
-      marker.beam.material.opacity = (active ? 0.26 : 0.12) * a
-      marker.contact.material.opacity = CONTACT_RING_OPACITY * (active ? 1 : 0.5) * a
+      marker.gem.material.opacity = active ? 1 : 0.8
+      marker.halo.material.opacity = active ? 0.75 : 0.4
+      marker.beam.material.opacity = active ? 0.26 : 0.12
     })
-    for (let i = targeted.length; i < targetMarkers.length; i++) {
-      const marker = targetMarkers[i]
-      if (!marker.group.visible) continue
-      marker.alpha = THREE.MathUtils.lerp(marker.alpha, 0, 1 - Math.exp(-dt * 10))
-      if (marker.alpha < 0.01) {
-        marker.group.visible = false
-      } else {
-        const a = marker.alpha
-        marker.gem.material.opacity = 0.8 * a
-        marker.halo.material.opacity = 0.4 * a
-        marker.beam.material.opacity = 0.12 * a
-        marker.contact.material.opacity = 0
-      }
-    }
-    // Single contact light: follow the cued section's centroid so hair and
-    // shoulders catch a warm pool. One light = no shader recompiles.
-    const cuedSection = sectionOrder.find(part => pointCues?.has(part) || (marked.has(part) && asked?.kind !== "swell"))
-    if (cuedSection) {
-      const cp = placements.get(cuedSection).center
-      contactLight.position.set(cp.x, cp.y + HEAD_ORIGIN + HEAD_TOP + CONTACT_LIGHT_HEIGHT, cp.z)
-      contactLight.intensity = THREE.MathUtils.lerp(contactLight.intensity, CONTACT_LIGHT_INTENSITY, 1 - Math.exp(-dt * 10))
-    } else {
-      contactLight.intensity = THREE.MathUtils.lerp(contactLight.intensity, 0, 1 - Math.exp(-dt * 8))
-    }
+    for (let i = targeted.length; i < targetMarkers.length; i++) targetMarkers[i].group.visible = false
     if (asked?.kind === "circle" && shown.length >= 2) {
       const left = shown.reduce((best, spot) => spot.x < best.x ? spot : best)
       const right = shown.reduce((best, spot) => spot.x > best.x ? spot : best)
