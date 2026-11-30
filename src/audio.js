@@ -1,4 +1,5 @@
 import * as Tone from "tone"
+import { audibleContextTime } from "./audio-clock.js"
 import { PARTS } from "./mixer.js"
 import { eventsFor as pieceEvents } from "./repertoire.js"
 import { eventsFor } from "./score.js"
@@ -7,6 +8,8 @@ import { articulatedDuration, FREE_BPM, FREE_GAINS, FREE_METER, FREE_SCORE, free
 let parts
 let freeSession
 let freeGeneration = 0
+// Output time can lag behind a reset and still point into the preceding performance.
+let playbackStart = null
 
 // Each section flows through a gain gate into the master dynamics and reverb.
 function ensure() {
@@ -116,6 +119,7 @@ function scheduleEvents(events, hooks) {
 }
 
 function resetTransport(bpm, meter) {
+  playbackStart = null
   Tone.Transport.stop()
   Tone.Transport.cancel()
   Tone.Transport.loop = false
@@ -157,7 +161,8 @@ export async function startLevel(chart, hooks) {
   Tone.Transport.schedule((time) => {
     Tone.Draw.schedule(() => hooks.onDone(), time)
   }, chart.duration)
-  Tone.Transport.start()
+  playbackStart = Tone.now()
+  Tone.Transport.start(playbackStart)
 }
 
 export async function startPiece(piece, hooks) {
@@ -175,7 +180,8 @@ export async function startPiece(piece, hooks) {
   Tone.Transport.schedule((time) => {
     Tone.Draw.schedule(() => hooks.onDone?.(), time)
   }, duration)
-  Tone.Transport.start()
+  playbackStart = Tone.now()
+  Tone.Transport.start(playbackStart)
   return { duration, countIn: bar }
 }
 
@@ -207,6 +213,7 @@ function releaseEnsemble(run, time) {
 
 function finishFree(session, run) {
   if (freeSession !== session || session.run !== run) return
+  playbackStart = null
   session.run = null
   releaseEnsemble(run, Tone.immediate())
   Tone.Transport.stop(Tone.immediate())
@@ -301,7 +308,8 @@ export function playFree(selected = PARTS) {
   Tone.Transport.scheduleOnce((time) => {
     Tone.Draw.schedule(() => finishFree(session, run), time + 1)
   }, atBeat(FREE_SCORE.endBeat))
-  Tone.Transport.start(Tone.now() + 0.025)
+  playbackStart = Tone.now() + 0.025
+  Tone.Transport.start(playbackStart)
   return true
 }
 
@@ -344,15 +352,13 @@ export function setFreeSectionDynamics(list, direction, duration) {
 }
 
 function audibleTime() {
-  const raw = Tone.getContext().rawContext
-  const output = (raw.outputLatency ?? 0) || (raw.baseLatency ?? 0)
-  return Math.max(0, Tone.immediate() - output)
+  return audibleContextTime(Tone.getContext().rawContext)
 }
 
 export function setTempo(bpm, age = 0) {
   if (!freeSession?.run) return
   const transport = Tone.Transport
-  const at = Math.max(0, audibleTime() - age)
+  const at = Math.max(playbackStart ?? 0, audibleTime() - age)
   const beatPosition = transport.getTicksAtTime(at) / transport.PPQ
   const time = Tone.now()
   transport.bpm.linearRampTo(phaseTarget(bpm, beatPosition), 0.28, time)
@@ -386,6 +392,7 @@ export function partLevels() {
 }
 
 export function stopLevel() {
+  playbackStart = null
   freeGeneration += 1
   if (freeSession?.run) {
     releaseEnsemble(freeSession.run, Tone.immediate())
@@ -400,15 +407,18 @@ export function transportSeconds() {
   return Tone.Transport.seconds
 }
 
-// What the player is hearing now. Transport.seconds runs lookAhead ahead of the audio clock, and the
-// device adds its own output latency on top; judging and drawing against it would put every beat early.
+// Resolve transport position at the samples actually reaching the output device.
+// Querying the transport at that audio time also handles start/stop boundaries correctly.
 export function songSeconds() {
-  const context = Tone.getContext()
-  const raw = context.rawContext
-  const output = (raw.outputLatency ?? 0) || (raw.baseLatency ?? 0)
-  return Tone.Transport.seconds - context.lookAhead - output
+  if (playbackStart === null) return 0
+  const time = audibleTime()
+  if (time < playbackStart) return time - playbackStart
+  return Tone.Transport.getSecondsAtTime(time)
 }
 
 export function transportBeats() {
-  return Tone.Transport.getTicksAtTime(audibleTime()) / Tone.Transport.PPQ
+  if (playbackStart === null) return 0
+  const time = audibleTime()
+  if (time < playbackStart) return 0
+  return Tone.Transport.getTicksAtTime(time) / Tone.Transport.PPQ
 }
