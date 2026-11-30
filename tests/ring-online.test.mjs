@@ -65,6 +65,33 @@ function motionReplay(rotate) {
   return upward
 }
 const referenceMotion = motionReplay(vector => vector)
+{
+  let arrival = 20
+  let active = true
+  const motions = []
+  const input = createRingInput({ now: () => arrival, WebSocketImpl: null, boundHands: { left: "L" },
+    motionActive: () => active, onMotion: motion => motions.push(motion) })
+  input.feed({ type: "status", rings: [{ address: "L", connected: true }] })
+  const feed = (i, yaw) => {
+    arrival = 20 + i * 0.005
+    input.feed({ type: "imu", address: "L", timestamp: i * 0.005, sequence: i,
+      acc: rest, gyr: [0, 0, yaw] })
+  }
+  for (let i = 0; i <= 200; i++) feed(i, 0)
+  motions.length = 0
+  for (let i = 201; i <= 220; i++) feed(i, 2)
+  assert.ok(motions.some(motion => motion.wYaw > 1.9), "unbuttoned ring motion reaches the cursor")
+  input.feed({ ...button, timestamp: 1.1, event: 0, action: "down", label: "按下" })
+  feed(221, 2)
+  input.feed({ ...button, timestamp: 1.105, event: 1, action: "up", label: "松开" })
+  const afterRelease = motions.length
+  feed(222, 2)
+  assert.ok(motions.length > afterRelease, "button release must not stop cursor updates")
+  active = false
+  const beforeLeaving = motions.length
+  feed(223, 2)
+  assert.equal(motions.length, beforeLeaving, "inactive modes do not receive cursor motion")
+}
 for (const rotate of [([x, y, z]) => [z, x, y], ([x, y, z]) => [x, -y, -z], ([x, y, z]) => {
   const c = Math.SQRT1_2
   return [x, c * (y - z), c * (y + z)]
@@ -392,6 +419,7 @@ try {
   assert.ok(completedGroups.some(group => group.file === latest.saved))
   assert.ok(!completedGroups.some(group => group.file === firstSave.saved))
   assert.deepEqual(JSON.parse(await readFile(join(directory, firstSave.saved), "utf8")), file)
+
 } finally {
   await new Promise(resolve => server.close(resolve))
   await rm(directory, { recursive: true })

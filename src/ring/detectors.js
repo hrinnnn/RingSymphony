@@ -360,7 +360,7 @@ export function createLeftDetector(options = {}) {
   }
 }
 
-// Both hands detect beats, palms and fists. The left hand also reports strikes and loops.
+// Both hands detect beats, palms, fists and strikes. Legacy score loops remain left-handed.
 export function createHandDetector(hand, options = {}) {
   let fist = createFistDetector(options)
   const beat = createBeatDetector(options)
@@ -392,7 +392,7 @@ export function createHandDetector(hand, options = {}) {
       if (loop) out.push(loop)
       const b = beat.push(frame.t, w)
       if (b) out.push(b)
-      out.push(...motion.push(frame).filter((event) => hand === "left" || event.type === "palm"))
+      out.push(...motion.push(frame))
       return out.map((event) => ({ ...event, hand }))
     },
   }

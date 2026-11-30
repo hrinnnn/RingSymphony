@@ -23,3 +23,16 @@ export function pathLength(points) {
   for (let i = 1; i < points.length; i += 1) total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
   return total
 }
+
+// Open strokes define a region by joining their last point back to their first.
+export function hasLassoArea(points) {
+  if (points.length < 3) return false
+  const length = pathLength(points)
+  if (length < 36) return false
+  let twiceArea = 0
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[(i + 1) % points.length]
+    twiceArea += a.x * b.y - b.x * a.y
+  }
+  return Math.abs(twiceArea) >= 1200
+}

@@ -3,7 +3,7 @@ import { buildChart, STUDIES } from "./chart.js"
 import { createMixerHud } from "./hud.js"
 import { createConductor, FREE_BARS, FREE_BPM, FREE_METER, FREE_SCORE } from "./free-music.js"
 import { GOOD, PERFECT } from "./judge.js"
-import { lassoParts, pathLength } from "./lasso.js"
+import { hasLassoArea, lassoParts, pathLength } from "./lasso.js"
 import { PART_INFO, PARTS } from "./mixer.js"
 import { createLane } from "./lane.js"
 import { startRing } from "./ring/index.js"
@@ -31,7 +31,9 @@ const toolsEl = document.querySelector("#tools")
 const toastEl = document.querySelector("#toast")
 const exitEl = document.querySelector("#exit")
 const lassoPath = document.querySelector("#lasso path")
-const handCursor = document.querySelector("#hand-cursor")
+const FREE_HANDS = ["left", "right"]
+const handCursors = { left: document.querySelector("#hand-cursor"), right: document.querySelector("#hand-cursor-right") }
+const lassoPaths = { left: lassoPath, right: document.querySelector("#lasso .right-hand") }
 const sessionTitle = document.querySelector("#session-title")
 const sessionSub = document.querySelector("#session-sub")
 const tallyLabel = document.querySelector("#tally-label")
@@ -88,9 +90,9 @@ let ending = false
 let freeReady = false
 let freePlaying = false
 const freeSelection = new Set()
-let freeAim = null
-let ringLasso = null
-let releasedLasso = null
+const freeAims = { left: null, right: null }
+const ringLassos = { left: null, right: null }
+const releasedLassos = { left: null, right: null }
 let swingEar = null
 let lastStudy = STUDIES[0]
 // A ring gesture reaches the page a little after it happened; keep a cue open that long past its Good window.
@@ -117,9 +119,11 @@ PIECES.forEach((piece) => levelButton("♪", "var(--gold, #e6c98a)", piece.title
 function setMode(next) {
   if (mode === "free" && next !== "free") {
     pointer = null
-    clearRingLasso()
-    freeAim = releasedLasso = null
-    handCursor.hidden = true
+    for (const hand of FREE_HANDS) {
+      clearRingLasso(hand)
+      freeAims[hand] = releasedLassos[hand] = null
+      handCursors[hand].hidden = true
+    }
   }
   mode = next
   homeEl.hidden = next !== "home"
@@ -341,13 +345,13 @@ function playCut(at = inputNow(), hand) {
   scoreCue(cue, gradeDistance(Math.min(GOOD, Math.abs(delta))), delta)
 }
 
-function playPoint(part, at = inputNow()) {
+function playPoint(part, at = inputNow(), hand = "left") {
   if (mode === "free") {
     if (!part) { freeSelection.clear(); return }
     if (freeSelection.has(part)) freeSelection.delete(part)
     else {
       freeSelection.add(part)
-      world.pose("left", "point", part)
+      world.pose(hand, "point", part)
     }
     return
   }
@@ -385,58 +389,84 @@ function playRingButton({ action, hand }, at) {
 }
 
 const clampAim = (value) => Math.min(1, Math.max(0, value))
-const aimPixels = () => ({ x: freeAim.x * view.clientWidth, y: freeAim.y * view.clientHeight })
+const aimPixels = (hand) => ({ x: freeAims[hand].x * view.clientWidth, y: freeAims[hand].y * view.clientHeight })
 const matchesLasso = (lasso, event) => lasso && lasso.hand === event.hand && lasso.address === event.address
 const ringEventAt = (event) => performance.now() / 1000 - event.age
 
-function clearRingLasso() {
-  ringLasso = null
-  delete handCursor.dataset.drawing
-  lassoPath.setAttribute("d", "")
+function clearRingLasso(hand) {
+  ringLassos[hand] = null
+  delete handCursors[hand].dataset.drawing
+  lassoPaths[hand].setAttribute("d", "")
 }
 
-function recordAim() {
-  const next = aimPixels()
+function recordAim(hand) {
+  const ringLasso = ringLassos[hand]
+  if (!ringLasso || ringLasso.cancelled || !freeAims[hand]) return
+  const next = aimPixels(hand)
   const lastPoint = ringLasso.trail.at(-1)
   if (Math.hypot(next.x - lastPoint.x, next.y - lastPoint.y) >= 2) ringLasso.trail.push(next)
 }
 
 function sampleFreeAim() {
-  for (const hand of ["left", "right"]) {
+  for (const hand of FREE_HANDS) {
+    const lasso = ringLassos[hand]
+    // A stroke started without camera tracking keeps its relative ring coordinate system.
+    if (lasso?.source === "ring" || lasso?.cancelled) continue
     const seen = camera.hand?.(hand)
-    if (!Number.isFinite(seen?.x) || !Number.isFinite(seen?.y)) continue
-    const x = clampAim(1 - seen.x)
-    const y = clampAim(seen.y)
-    freeAim = { x: freeAim ? freeAim.x + (x - freeAim.x) * 0.35 : x,
-      y: freeAim ? freeAim.y + (y - freeAim.y) * 0.35 : y, source: "camera" }
-    return
+    if (Number.isFinite(seen?.x) && Number.isFinite(seen?.y)) {
+      const x = clampAim(1 - seen.x)
+      const y = clampAim(seen.y)
+      const cameraFrame = seen.t ?? `${seen.x},${seen.y}`
+      if (freeAims[hand]?.cameraFrame !== cameraFrame) {
+        const previous = freeAims[hand]?.source === "camera" ? freeAims[hand] : null
+        const distance = previous ? Math.hypot((x - previous.x) * view.clientWidth, (y - previous.y) * view.clientHeight) : Infinity
+        // Suppress subpixel landmark noise while responding faster to deliberate movement.
+        const alpha = distance < 2 ? 0 : distance < 12 ? 0.35 : 0.75
+        freeAims[hand] = { x: previous ? previous.x + (x - previous.x) * alpha : x,
+          y: previous ? previous.y + (y - previous.y) * alpha : y, source: "camera", cameraFrame }
+      }
+    } else {
+      if (lasso) {
+        // Lost tracking cancels this stroke until release; it must not turn into a tap or stop.
+        lasso.cancelled = true
+        lassoPaths[hand].setAttribute("d", "")
+        delete handCursors[hand].dataset.drawing
+      }
+      if (lasso || !ring.input.live(hand)) freeAims[hand] = null
+      else freeAims[hand] = { x: freeAims[hand]?.x ?? 0.5, y: freeAims[hand]?.y ?? 0.5, source: "ring" }
+    }
   }
-  if (ringLasso) freeAim = { ...freeAim, source: "ring", hand: ringLasso.hand }
-  else if (freeAim?.source === "camera" || (freeAim && !ring.input.live(freeAim.hand))) freeAim = null
 }
 
 function onRingMotion(motion) {
   if (!ringMotionActive(motion.hand, motion.address)) return
-  if (Math.abs(motion.wYaw) >= 0.08) freeAim.x = clampAim(freeAim.x - motion.wYaw * 0.65 * motion.dt)
-  if (Math.abs(motion.vUp) >= 0.025) freeAim.y = clampAim(freeAim.y - motion.vUp * 1.8 * motion.dt)
-  recordAim()
+  // Camera and IMU are different coordinate systems. Adding integrated IMU velocity to each
+  // camera anchor produces a sawtooth cursor, even when the hand is still.
+  if (freeAims[motion.hand]?.source === "camera" || camera.hand?.(motion.hand)) return
+  const freeAim = freeAims[motion.hand] ??= { x: 0.5, y: 0.5, source: "ring" }
+  if (Math.abs(motion.wYaw) >= 0.12) freeAim.x = clampAim(freeAim.x - motion.wYaw * 0.65 * motion.dt)
+  if (Math.abs(motion.vUp) >= 0.08) freeAim.y = clampAim(freeAim.y - motion.vUp * 1.8 * motion.dt)
+  if (ringLassos[motion.hand]) recordAim(motion.hand)
 }
 
 function ringMotionActive(hand, address) {
-  return mode === "free" && freeAim?.source === "ring" && ringLasso?.hand === hand && ringLasso.address === address
+  const lasso = ringLassos[hand]
+  return mode === "free" && freeReady && !ending && FREE_HANDS.includes(hand) && ring.input.live(hand) &&
+    (!lasso || (!lasso.cancelled && lasso.address === address))
 }
 
 function freeRingButton(event) {
   const { hand, address, action } = event
+  if (!FREE_HANDS.includes(hand)) return
+  const ringLasso = ringLassos[hand]
+  const releasedLasso = releasedLassos[hand]
   const at = ringEventAt(event)
   if (action === "down") {
-    if (pointer || (ringLasso && !(hand === "left" && ringLasso.hand === "right"))) return
-    if (ringLasso) clearRingLasso()
+    if (pointer || ringLasso) return
     sampleFreeAim()
-    freeAim ??= { x: 0.5, y: 0.5, source: "ring", hand }
-    if (freeAim.source === "ring") freeAim.hand = hand
-    ringLasso = { hand, address, from: at, trail: [aimPixels()] }
-    handCursor.dataset.drawing = "true"
+    freeAims[hand] ??= { x: 0.5, y: 0.5, source: "ring" }
+    ringLassos[hand] = { hand, address, from: at, source: freeAims[hand].source, trail: [aimPixels(hand)] }
+    handCursors[hand].dataset.drawing = "true"
     return
   }
   if (matchesLasso(ringLasso, event)) {
@@ -445,11 +475,16 @@ function freeRingButton(event) {
       return
     }
     if (action !== "up") return
-    const { trail, from, command } = ringLasso
+    sampleFreeAim()
+    recordAim(hand)
+    const { trail, from, command, cancelled } = ringLasso
     const length = pathLength(trail)
-    releasedLasso = { hand, address, from, until: at, moved: length >= 36 }
-    clearRingLasso()
-    if (length >= 120) {
+    releasedLassos[hand] = { hand, address, from, until: at, moved: cancelled || length >= 36 }
+    clearRingLasso(hand)
+    if (cancelled) {
+      return
+    }
+    if (hasLassoArea(trail)) {
       const parts = lassoParts(trail, world.screenPositions())
       parts.forEach(part => freeSelection.add(part))
       world.pose(hand, "circle")
@@ -460,9 +495,10 @@ function freeRingButton(event) {
       } else if (at - from < 0.45) {
         // A long action may arrive after up. A held release must
         // keep the selection intact until that action can use it.
-        const part = aimedSection()
-        if (part) playPoint(part)
+        const part = aimedSection(hand)
+        if (part) playPoint(part, inputNow(), hand)
       }
+    } else {
     }
     return
   }
@@ -473,24 +509,21 @@ function freeRingButton(event) {
 
 function onRing(event) {
   if (mode === "free") {
-    if (!freeReady || ending) return
+    if (!freeReady) return
+    if (ending) return
     const snapshot = ring.input.snapshot()
     const calibration = snapshot.palmCalibration
     if (calibration.active) return
     if (event.type === "button") return freeRingButton(event)
+    const ringLasso = ringLassos[event.hand]
+    const releasedLasso = releasedLassos[event.hand]
     if (matchesLasso(ringLasso, event)) return
     if (matchesLasso(releasedLasso, event)) {
       const at = ringEventAt(event)
       if (at >= releasedLasso.from && at <= releasedLasso.until) return
     }
-    if (event.type === "circle" && event.hand === "left") {
-      const part = aimedSection()
-      if (part) {
-        freeSelection.add(part)
-        world.pose("left", "circle")
-      }
-      return
-    }
+    // Free selection is committed by releasing the button after outlining a region.
+    if (event.type === "circle") return
     if (event.type === "beat") {
       const strokeAt = performance.now() / 1000 - event.age
       const heard = swingEar.hear(strokeAt, event.peakSpeed)
@@ -500,12 +533,15 @@ function onRing(event) {
       return
     }
     if (event.type === "fist") return freeStop(event.hand)
-    if (event.type === "strike" && event.hand === "left") {
-      if (!freeSelection.size && (freeAim || camera.hand?.("left"))) {
-        const target = aimedSection()
+    if (event.type === "strike") {
+      sampleFreeAim()
+      if (!freeSelection.size) {
+        const target = aimedSection(event.hand)
         if (target) freeSelection.add(target)
+        // A visible cursor outside the musicians must not accidentally start the whole ensemble.
+        else if (freeAims[event.hand]) return
       }
-      freeStart()
+      freeStart(event.hand)
     }
     else if (event.type === "palm") {
       if (event.hand === "right" || calibration.ready || snapshot.directionMode === "absolute") {
@@ -833,6 +869,7 @@ async function beginPiece(piece) {
 // ---------- Free conducting ----------
 
 async function beginFree() {
+  if (!captureCanStart()) return
   stopLevel()
   resetHandInput()
   mouseX = null
@@ -854,7 +891,7 @@ async function beginFree() {
   setMode("free")
   beatDots.forEach((dot, i) => { dot.hidden = i >= FREE_METER })
   statusEl.textContent = "加载乐器音色"
-  hintEl.innerHTML = '<span>戒指或方向键挥拍 · 速度</span><span>点选乐手或对准后左手画圈 · <kbd>F</kbd> 起奏 · 握拳或 <kbd>G</kbd> 收束</span><span><kbd>S</kbd> 领奏 · <kbd>E</kbd>/<kbd>D</kbd> 渐强 / 渐弱</span>'
+  hintEl.innerHTML = '<span>戒指或方向键挥拍 · 速度</span><span>任一手按住按钮画圈，松开选中 · 任一手前指或 <kbd>F</kbd> 起奏 · 握拳或 <kbd>G</kbd> 收束</span><span><kbd>S</kbd> 领奏 · <kbd>E</kbd>/<kbd>D</kbd> 渐强 / 渐弱</span>'
   world.setLevelHands(false)
   world.showChamber?.(true)
   world.resize()
@@ -864,6 +901,7 @@ async function beginFree() {
     const ready = await startFree({
       onNote: (note) => world.note?.(note.part, note),
       onEnded: () => {
+        if (mode !== "free" || swingEar !== sessionEar) return
         freePlaying = false
         ending = false
         conductor.reset()
@@ -884,14 +922,14 @@ async function beginFree() {
 
 const names = (list) => list.map((part) => PART_INFO[part].name).join("、")
 
-function freeStart() {
+function freeStart(hand = "left") {
   if (!freeReady || ending) return
   const list = [...freeSelection]
   if (freePlaying) {
     const run = freeMix()
     const changed = queueFreeSections(list.length ? list : run.open.size ? [] : PARTS, true)
     if (changed.length) {
-      world.pose("left", "point", changed[0])
+      world.pose(hand, "point", changed[0])
       toast(`${names(changed)} · 下一拍加入`)
       freeSelection.clear()
     } else if (!list.length) toast("点选或圈选要起奏的乐手")
@@ -981,19 +1019,35 @@ const emptyParts = new Map()
 const waitingParts = new Set()
 
 function freeLoop() {
-  if (ringLasso && (ending || !ring.input.live(ringLasso.hand))) clearRingLasso()
-  sampleFreeAim()
-  handCursor.hidden = !freeAim
-  if (freeAim) {
-    const { x, y } = aimPixels()
-    handCursor.style.left = `${x}px`
-    handCursor.style.top = `${y}px`
+  for (const hand of FREE_HANDS) {
+    if (ringLassos[hand] && (ending || !ring.input.live(hand))) clearRingLasso(hand)
   }
-  if (ringLasso) {
-    if (freeAim.source === "camera") recordAim()
-    if (ringLasso.drawn !== ringLasso.trail.length) {
-      showLasso(ringLasso.trail)
-      ringLasso.drawn = ringLasso.trail.length
+  sampleFreeAim()
+  for (const hand of FREE_HANDS) {
+    const cursor = handCursors[hand]
+    cursor.hidden = !freeAims[hand]
+    if (freeAims[hand]) {
+      const { x, y } = aimPixels(hand)
+      cursor.style.left = `${x}px`
+      cursor.style.top = `${y}px`
+    }
+    const lasso = ringLassos[hand]
+    if (lasso && !lasso.cancelled) {
+      if (freeAims[hand]?.source === "camera") recordAim(hand)
+      if (lasso.drawn !== lasso.trail.length) {
+        showLasso(lasso.trail, lassoPaths[hand])
+        lasso.drawn = lasso.trail.length
+      }
+    }
+  }
+  const previewSelection = new Set(freeSelection)
+  if (pointer?.trail && hasLassoArea(pointer.trail)) {
+    for (const part of lassoParts(pointer.trail, world.screenPositions())) previewSelection.add(part)
+  }
+  for (const hand of FREE_HANDS) {
+    const lasso = ringLassos[hand]
+    if (lasso && !lasso.cancelled && hasLassoArea(lasso.trail)) {
+      for (const part of lassoParts(lasso.trail, world.screenPositions())) previewSelection.add(part)
     }
   }
   const run = freeMix()
@@ -1015,13 +1069,17 @@ function freeLoop() {
     const soloQueued = run?.soloPlan?.part === part
     const label = plan ? (plan.open ? "下一拍加入" : "下一拍停止")
       : soloQueued ? "等待领奏" : solo ? "领奏" : open.has(part) ? "已起奏" : "休息"
-    return [part, { label, on: open.has(part), selected: freeSelection.has(part), pending: Boolean(plan) || soloQueued,
+    return [part, { label, on: open.has(part), selected: previewSelection.has(part), pending: Boolean(plan) || soloQueued,
       solo, ducked: Boolean(run?.solo && open.has(part) && !solo), level: levels[part] }]
   }))
   hud.update(view)
-  const hover = freeAim && aimedSection()
+  const selected = new Set(previewSelection)
+  for (const hand of FREE_HANDS) {
+    const hover = freeAims[hand] && aimedSection(hand)
+    if (hover) selected.add(hover)
+  }
   world.update(beats * 60 / FREE_BPM, open, {
-    selected: hover ? new Set([...freeSelection, hover]) : freeSelection, pending, solo: run?.solo ? new Set([run.solo]) : null, dynamics: currentDynamics(),
+    selected, pending, solo: run?.solo ? new Set([run.solo]) : null, dynamics: currentDynamics(),
     beatPhase: beats % 1, beatHz: FREE_BPM / 60,
   })
 }
@@ -1157,9 +1215,9 @@ function loop() {
 const manual = (hand) => mode === "free" || !ring?.input?.live?.(hand)
 
 let mouseX = null
-function aimedSection() {
-  if (mode === "free" && freeAim) {
-    const point = aimPixels()
+function aimedSection(hand = "left") {
+  if (mode === "free" && freeAims[hand]) {
+    const point = aimPixels(hand)
     let nearest = null
     let distance = Math.max(44, Math.min(100, view.clientHeight * 0.12))
     for (const { part, x, y } of world.screenPositions()) {
@@ -1168,6 +1226,7 @@ function aimedSection() {
     }
     return nearest
   }
+  if (mode === "free") return null
   const seen = camera.hand?.("left")
   const x = seen ? (1 - seen.x) * view.clientWidth : mouseX
   if (x == null) return null
@@ -1248,14 +1307,14 @@ function local(event) {
   return { x: event.clientX - rect.left, y: event.clientY - rect.top }
 }
 
-function showLasso(trail) {
+function showLasso(trail, path = lassoPath, close = true) {
   if (pathLength(trail) > 36) {
-    lassoPath.setAttribute("d", "M" + trail.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L") + " Z")
+    path.setAttribute("d", "M" + trail.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L") + (close ? " Z" : ""))
   }
 }
 
 view.addEventListener("pointerdown", (event) => {
-  if (ringLasso) return
+  if (FREE_HANDS.some(hand => ringLassos[hand])) return
   view.setPointerCapture(event.pointerId)
   const circle = chart?.entries && (mode === "playing" || mode === "count-in") && nearest(inputNow(), "left", "circle")
   pointer = { x: event.clientX, y: event.clientY, left: event.offsetX < view.clientWidth / 2, trail: mode === "free" || circle ? [local(event)] : null }
@@ -1296,7 +1355,7 @@ view.addEventListener("pointermove", (event) => {
 })
 
 view.addEventListener("pointercancel", () => {
-  if (ringLasso) return
+  if (FREE_HANDS.some(hand => ringLassos[hand])) return
   pointer = null
   lassoPath?.setAttribute("d", "")
 })
@@ -1311,7 +1370,7 @@ view.addEventListener("pointerup", (event) => {
   pointer = null
   if (trail) {
     lassoPath.setAttribute("d", "")
-    if (Math.hypot(dx, dy) <= 36 && pathLength(trail) > 60) {
+    if (mode === "free" ? hasLassoArea(trail) : Math.hypot(dx, dy) <= 36 && pathLength(trail) > 60) {
       const parts = lassoParts(trail, world.screenPositions())
       if (mode === "free") {
         freeSelection.clear()

@@ -7,7 +7,7 @@ import { buildPieceChart, PIECES } from '../src/repertoire.js'
 import { PART_INFO, PARTS } from '../src/mixer.js'
 import { createGestureLog } from '../src/ring/gesture-log.js'
 import { GOOD } from '../src/judge.js'
-import { lassoParts, pathLength } from '../src/lasso.js'
+import { hasLassoArea, lassoParts, pathLength } from '../src/lasso.js'
 import { LOOP_BARS } from '../src/score.js'
 const nodes = new Map()
 const makeNode = () => ({
@@ -66,7 +66,7 @@ globalThis.__controller = {
   partLevels: () => ({}), transportBeats: () => 0,
   transportSeconds: () => audio.now, songSeconds: () => audio.now, buildChart, STUDIES, GOOD: .4, PERFECT: .15, createWorld: () => world, createLane: () => lane, createSettings: () => settings, startPiece: async chart => { audio.now = 0; return chart }, buildPieceChart, PIECES,
   startRing: ({ onGesture, onMotion, onPreview, cueDue, cutoffDue: confirmCutoff }) => { ringGesture = onGesture; ringMotion = onMotion; ringPreview = onPreview; ringCueDue = cueDue; cutoffDue = confirmCutoff; return { reportError: error => ringErrors.push(error), clearTiming() {}, openPanel() { panelOpened = true }, input: { live: hand => ringLive.has(hand), snapshot: () => ({ direction: { ready: calibrationReady }, palmCalibration: { ready: palmCalibrationReady, active: palmCalibrationActive } }) } } },
-  createMixerHud: () => ({ update() {} }), lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
+  createMixerHud: () => ({ update() {} }), hasLassoArea, lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
   // The camera is optional and the controller must work with it absent, which is what these
   // inert stubs represent: a tracker that never has a verdict is the no-camera path.
   createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, video: null }),
@@ -449,7 +449,9 @@ await freeButton.handlers.click()
 aimedPart = 'flute'
 node('#view').handlers.pointermove({ offsetX: 400 })
 gesture('circle', 'left')
-assert.deepEqual(poses.at(-1), ['left', 'circle'])
+tick(0)
+assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'an unbuttoned IMU loop must not select in free mode')
+clickPart('flute')
 tick(0)
 assert.match(node('#cue-hint').textContent, /已选.*长笛/)
 
@@ -465,7 +467,7 @@ assert.deepEqual([...audio.freeRun.open], ['flute'])
 audio.soloCommand = undefined
 ringButton('double', 'left')
 assert.equal(audio.soloCommand, undefined, 'solo needs exactly one selected section')
-gesture('circle', 'left')
+clickPart('flute')
 ringButton('double', 'right')
 assert.equal(audio.soloCommand, undefined)
 ringButton('double', 'left')
@@ -477,23 +479,31 @@ assert.equal(audio.freeStops, stops + 1)
 node('#exit').handlers.click()
 await freeButton.handlers.click()
 const cursor = node('#hand-cursor')
+const rightCursor = node('#hand-cursor-right')
 const lasso = node('#lasso path')
+const rightLasso = node('#lasso .right-hand')
 ringLive.add('left')
 trackedHands.right = { x: 0.8, y: 0.5 }
 screenPositions = [{ part: 'flute', x: 240, y: 400 }]
 tick(0)
-assert.equal(cursor.hidden, false)
-assert.ok(Math.abs(parseFloat(cursor.style.left) - 240) < 1e-9, 'camera falls back to the right, mirrored')
+assert.equal(cursor.hidden, false, 'an online left ring has its own fallback cursor')
+assert.equal(cursor.style.left, '600px', 'right tracking does not position the left cursor')
+assert.equal(rightCursor.hidden, false)
+assert.ok(Math.abs(parseFloat(rightCursor.style.left) - 240) < 1e-9, 'right cursor follows its own mirrored hand')
 assert.ok(world.visual.selected.has('flute'), 'hover highlights the nearby section')
 assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'hover alone does not select a section')
 trackedHands.left = { x: 0.5, y: 0.75 }
 tick(0)
-assert.ok(Math.abs(parseFloat(cursor.style.left) - 366) < 1e-9)
-assert.ok(Math.abs(parseFloat(cursor.style.top) - 470) < 1e-9)
+assert.ok(Math.abs(parseFloat(cursor.style.left) - 600) < 1e-9)
+assert.ok(Math.abs(parseFloat(cursor.style.top) - 600) < 1e-9)
+assert.ok(Math.abs(parseFloat(rightCursor.style.left) - 240) < 1e-9, 'left movement does not move the right cursor')
 
-const cameraTo = (x, y) => {
-  trackedHands.left = { x: 1 - x / 1200, y: y / 800 }
-  for (let i = 0; i < 12; i++) tick(0)
+let cameraFrame = 0
+const cameraTo = (x, y, hand = 'left') => {
+  for (let i = 0; i < 24; i++) {
+    trackedHands[hand] = { x: 1 - x / 1200, y: y / 800, t: ++cameraFrame }
+    tick(0)
+  }
 }
 screenPositions = [{ part: 'violin', x: 420, y: 305 }, { part: 'flute', x: 575, y: 345 },
   { part: 'cello', x: 850, y: 500 }]
@@ -501,9 +511,10 @@ cameraTo(300, 180)
 ringButton('down', 'left')
 assert.equal(cursor.dataset.drawing, 'true')
 const atDown = cursor.style.left
-ringMotion({ hand: 'left', dt: 0.02, wYaw: 30, vUp: 0, speed: 30 })
+ringMotion({ hand: 'left', dt: 0.02, wYaw: 0.5, vUp: 0, speed: 0.5 })
 tick(0)
-assert.ok(Math.abs(parseFloat(cursor.style.left) - parseFloat(atDown)) < 0.5, 'camera takes precedence over a held ring')
+assert.equal(cursor.style.left, atDown, 'tracked camera position is not disturbed by integrated ring motion')
+cameraTo(300, 180)
 gesture('strike', 'left')
 assert.equal(audio.freeStarts, starts + 1, 'the clutch hand cannot start the orchestra mid-lasso')
 key('f')
@@ -549,7 +560,7 @@ delete trackedHands.right
 screenPositions = []
 await freeButton.handlers.click()
 tick(0)
-assert.equal(cursor.hidden, true, 'no camera and no clutch leave the cursor hidden')
+assert.equal(cursor.hidden, false, 'an online ring shows its cursor without holding a button')
 ringButton('down', 'left')
 tick(0)
 assert.equal(cursor.style.left, '600px')
@@ -573,7 +584,7 @@ assert.equal(cursor.style.top, '800px')
 ringButton('up', 'left')
 moveRing(-20, 20)
 tick(0)
-assert.equal(cursor.style.left, '0px', 'the cursor stops moving on button up')
+assert.ok(parseFloat(cursor.style.left) > 0, 'the cursor keeps following ring movement after button up')
 assert.equal(lasso.attrs.d, '')
 ringButton('down', 'left')
 moveRing(-20, 20)
@@ -588,7 +599,8 @@ ringLive.add('left')
 ringButton('down', 'right')
 ringButton('down', 'left')
 ringButton('up', 'right')
-assert.equal(cursor.dataset.drawing, 'true', 'the left button can take over a right-hand drag')
+assert.equal(cursor.dataset.drawing, 'true', 'left and right can hold independent drags')
+assert.equal(rightCursor.dataset.drawing, undefined, 'right release ends only the right drag')
 ringButton('up', 'left')
 assert.equal(cursor.dataset.drawing, undefined)
 ringLive.clear()
@@ -601,6 +613,135 @@ node('#view').handlers.pointerup({ clientX: 0, clientY: 0, pointerId: 7 })
 tick(0)
 assert.match(node('#cue-hint').textContent, /已选.*长笛.*小提琴|已选.*小提琴.*长笛/)
 console.log('Free hand cursor: camera EMA and hover, multi-section lasso, tap, and clamped gyro clutch pass')
+
+// Both camera hands remain independent even while both ring buttons are held.
+node('#exit').handlers.click()
+await freeButton.handlers.click()
+ringLive.add('left')
+ringLive.add('right')
+screenPositions = [{ part: 'violin', x: 220, y: 350 }, { part: 'flute', x: 550, y: 350 }]
+cameraTo(100, 250)
+cameraTo(450, 250, 'right')
+ringButton('down', 'left')
+ringButton('down', 'right')
+assert.equal(cursor.dataset.drawing, 'true')
+assert.equal(rightCursor.dataset.drawing, 'true')
+const leftStart = cursor.style.left
+const startsBeforeDrawing = audio.freeStarts
+gesture('strike', 'right')
+assert.equal(audio.freeStarts, startsBeforeDrawing, 'held right-hand strikes cannot start during drawing')
+for (const [x, y] of [[650, 250], [650, 450], [450, 450], [450, 250]]) cameraTo(x, y, 'right')
+assert.equal(cursor.style.left, leftStart, 'right drawing must not move the left cursor')
+assert.match(rightLasso.attrs.d, /^M.* L/)
+ringButton('up', 'right')
+assert.equal(rightLasso.attrs.d, '')
+assert.equal(cursor.dataset.drawing, 'true', 'right release does not end left drawing')
+tick(0)
+assert.match(node('#cue-hint').textContent, /已选.*长笛/)
+assert.doesNotMatch(node('#cue-hint').textContent, /小提琴/, 'right button records only right-camera positions')
+key('Escape')
+const poseCount = poses.length
+gesture('beat', 'right', { dir: 'down', age: 0 })
+assert.ok(poses.length > poseCount, 'the released right hand can conduct while the left draws')
+gesture('beat', 'left', { dir: 'down', age: 0 })
+assert.equal(poses.length, poseCount + 1, 'the drawing hand cannot conduct')
+for (const [x, y] of [[350, 250], [350, 450], [100, 450], [100, 250]]) cameraTo(x, y)
+ringButton('up', 'left')
+tick(0)
+assert.match(node('#cue-hint').textContent, /已选.*小提琴/)
+assert.doesNotMatch(node('#cue-hint').textContent, /长笛/)
+now += 1000
+gesture('strike', 'right')
+assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true }, 'unbuttoned right strike starts the selection')
+assert.deepEqual(poses.at(-1), ['right', 'point', 'violin'])
+now += 1000
+cameraTo(550, 350, 'right')
+gesture('strike', 'right')
+assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: true }, 'right pointing uses the right cursor even with the left visible')
+
+// Open drags must not select, and a lost hand cancels a loop until its button is released.
+key('Escape')
+cameraTo(100, 250)
+ringButton('down', 'left')
+for (const [x, y] of [[350, 250], [350, 450], [100, 450]]) cameraTo(x, y)
+assert.ok(world.visual.selected.has('violin'), 'the open outlined region highlights musicians before release')
+ringButton('up', 'left')
+tick(0)
+assert.match(node('#cue-hint').textContent, /已选.*小提琴/, 'an open sweep selects the region joined back to its start')
+key('Escape')
+cameraTo(100, 250)
+ringButton('down', 'left')
+cameraTo(350, 250)
+delete trackedHands.left
+tick(0)
+assert.equal(cursor.hidden, true)
+assert.equal(lasso.attrs.d, '')
+const lostStops = audio.freeStops
+ringButton('long', 'left')
+cameraTo(100, 250)
+assert.equal(cursor.hidden, true, 'reacquisition does not resume a cancelled stroke')
+ringButton('up', 'left')
+ringButton('long', 'left')
+assert.equal(audio.freeStops, lostStops, 'lost tracking and late long events must not stop the orchestra')
+tick(0)
+assert.doesNotMatch(node('#cue-hint').textContent, /已选/)
+assert.equal(cursor.hidden, false, 'cursor resumes after release')
+node('#exit').handlers.click()
+assert.equal(cursor.hidden, true)
+assert.equal(rightCursor.hidden, true)
+assert.equal(lasso.attrs.d, '')
+assert.equal(rightLasso.attrs.d, '')
+delete trackedHands.left
+delete trackedHands.right
+ringLive.clear()
+console.log('Free dual hands: same-hand regions, live previews, independent releases, right strike and tracking loss pass')
+
+assert.equal(hasLassoArea([{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100},{x:0,y:0}]), true)
+assert.equal(hasLassoArea([{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100}]), true)
+assert.equal(hasLassoArea([{x:0,y:0},{x:100,y:0},{x:200,y:0},{x:0,y:0}]), false)
+assert.equal(hasLassoArea([{x:0,y:0},{x:5,y:0},{x:5,y:5},{x:0,y:0}]), false)
+
+// Use one position source at a time so stable camera tracking cannot fight IMU integration.
+node('#exit').handlers.click()
+await freeButton.handlers.click()
+ringLive.add('right')
+trackedHands.right = { x: 0.5, y: 0.5, t: 1 }
+tick(0)
+const rightBeforeMotion = parseFloat(rightCursor.style.left)
+ringMotion({ hand: 'right', dt: 0.02, wYaw: 1, vUp: 0, speed: 1 })
+tick(0)
+assert.equal(parseFloat(rightCursor.style.left), rightBeforeMotion, 'camera position remains steady despite IMU movement')
+const betweenFrames = rightCursor.style.left
+tick(0)
+assert.equal(rightCursor.style.left, betweenFrames, 'the old camera frame must not add extra movement')
+trackedHands.right = { x: 0.5, y: 0.5, t: 2 }
+tick(0)
+assert.equal(parseFloat(rightCursor.style.left), rightBeforeMotion, 'a new camera frame anchors absolute position')
+trackedHands.right = { x: 0.5005, y: 0.5005, t: 3 }
+tick(0)
+assert.equal(parseFloat(rightCursor.style.left), rightBeforeMotion, 'subpixel camera noise does not jiggle the cursor')
+delete trackedHands.right
+tick(0)
+const stationaryX = rightCursor.style.left, stationaryY = rightCursor.style.top
+for (let i = 0; i < 1000; i++) ringMotion({ hand: 'right', dt: 0.005, wYaw: 0.1, vUp: 0.06, speed: 0.1 })
+tick(0)
+assert.equal(rightCursor.style.left, stationaryX, 'small residual gyro noise must not drift the ring cursor')
+assert.equal(rightCursor.style.top, stationaryY, 'small residual vertical velocity must not drift the ring cursor')
+ringButton('down', 'right')
+const rightStart = parseFloat(rightCursor.style.left)
+const leftFixed = cursor.style.left
+ringMotion({ hand: 'right', dt: 0.02, wYaw: 1, vUp: 0, speed: 1 })
+tick(0)
+assert.ok(parseFloat(rightCursor.style.left) < rightStart)
+ringButton('up', 'right')
+const rightReleased = parseFloat(rightCursor.style.left)
+ringMotion({ hand: 'right', dt: 0.02, wYaw: 1, vUp: 0, speed: 1 })
+tick(0)
+assert.ok(parseFloat(rightCursor.style.left) < rightReleased, 'release only stops region recording')
+assert.equal(cursor.style.left, leftFixed, 'right movement does not move the left cursor')
+node('#exit').handlers.click()
+delete trackedHands.right
+ringLive.clear()
 
 node('#exit').handlers.click()
 await canonButton.handlers.click()

@@ -444,14 +444,14 @@ export function createRingInput({
       const up = ring.gravity.update(message.acc, gyr, dt, gap > 0.025)
       ring.history.push({ t, gyr, acc: message.acc, up: up ? [...up] : null })
       while (ring.history.length && ring.history[0].t < t - 0.8) ring.history.shift()
-      if (onMotion && ring.motionHeld && up && gap > 0 && gap <= RESET_GAP && motionActive(ring.hand, ring.address)) {
+      if (onMotion && up && gap > 0 && gap <= RESET_GAP && motionActive(ring.hand, ring.address)) {
         const wYaw = gyr[0] * up[0] + gyr[1] * up[1] + gyr[2] * up[2]
         const [ax, ay, az] = message.acc
         const aUp = ax * up[0] + ay * up[1] + az * up[2] - 9.81
-        const quiet = w < 0.08 && Math.hypot(ax - 9.81 * up[0], ay - 9.81 * up[1], az - 9.81 * up[2]) < 0.16
+        const quiet = w < 0.12 && Math.hypot(ax - 9.81 * up[0], ay - 9.81 * up[1], az - 9.81 * up[2]) < 0.35
         ring.motionQuiet = quiet ? (ring.motionQuiet ?? 0) + dt : 0
         ring.motionVUp = ring.motionQuiet >= 0.05 ? 0
-          : (ring.motionVUp ?? 0) * Math.exp(-dt / 0.35) + aUp * dt
+          : (ring.motionVUp ?? 0) * Math.exp(-dt / 0.35) + (Math.abs(aUp) < 0.25 ? 0 : aUp) * dt
         onMotion({ hand: ring.hand, address: ring.address, dt, wYaw, vUp: ring.motionVUp, speed: w })
       } else if (onMotion) {
         ring.motionVUp = ring.motionQuiet = 0

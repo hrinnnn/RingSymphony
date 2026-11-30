@@ -1,7 +1,7 @@
 // Beat detector thresholds: the floor adapts to how hard the player is actually conducting,
 // so a gentle conductor is not judged against the same absolute bar as an energetic one.
 import assert from 'node:assert/strict'
-import { createBeatDetector } from '../src/ring/detectors.js'
+import { createBeatDetector, createHandDetector } from '../src/ring/detectors.js'
 
 // A gentle conductor whose peaks never reach the old 1.6 rad/s floor must still produce beats.
 {
@@ -120,3 +120,15 @@ console.log('detectors tier ok')
 }
 
 console.log('detectors first-stroke ok')
+
+// A forward impulse reaches the controller from either hand, without button input.
+for (const hand of ['left', 'right']) {
+  const detector = createHandDetector(hand)
+  const events = []
+  for (let i = 0; i < 350; i++) {
+    const impulse = i >= 200 && i < 215 ? 24 : 0
+    events.push(...detector.push({ t: i * 0.005, acc: [impulse, 0, 9.81], gyr: [0, 0, 0], up: [0, 0, 1] }))
+  }
+  assert.ok(events.some(event => event.type === 'strike' && event.hand === hand), `${hand} must report a button-free forward strike`)
+}
+console.log('both-hand strikes ok')
