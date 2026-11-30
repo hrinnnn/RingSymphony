@@ -32,10 +32,12 @@ function writePref(storage, value) {
 }
 
 export function createCameraPanel({ tracker, log, chip, host, offer, storage = globalThis.localStorage }) {
+  let open = false
   host.innerHTML = `
+    <div class="panel-head"><h3>摄像头</h3><button type="button" class="panel-close" data-act="camera-close" aria-label="关闭摄像头设置">×</button></div>
     <div class="ring-calibration ring-camera">
       <strong>摄像头（可选）</strong>
-      <p>戒指分不清手是上挥还是下挥——两者的旋转几乎相同。摄像头看的是手在画面里的移动，上就是上，可以补上这一点。不开也能正常游玩。</p>
+      <p>跟踪双手位置，为光标提供位置参考，并辅助戒指判断挥拍方向。不开摄像头也能使用戒指游玩。</p>
       <button type="button" data-act="camera-toggle">开启摄像头</button>
       <p class="ring-camera-status" aria-live="polite"></p>
       <div class="camera-preview" hidden>
@@ -75,7 +77,11 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
       ? (count ? `摄像头 · 看到 ${count} 只手` : "摄像头 · 没看到手")
       : STATE_LABEL[status.state]
     chip.hidden = false
+    chip.setAttribute("aria-expanded", String(open))
+    chip.setAttribute("aria-controls", host.id || "camera-panel")
+    chip.title = "打开摄像头设置"
     toggle.textContent = status.state === "on" || status.state === "starting" ? "关闭摄像头" : "开启摄像头"
+    toggle.setAttribute("aria-pressed", String(status.state === "on" || status.state === "starting"))
     const hands = count === 2 ? "双手都在画面内" : status.hands.right ? "只看到右手" : status.hands.left ? "只看到左手" : "没看到手，请把手抬进画面"
     statusEl.textContent = status.state === "on"
       ? `已开启 · ${status.fps} fps · ${hands}`
@@ -108,12 +114,30 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
     render()
   }
 
+  async function toggleCamera() {
+    const status = tracker.status()
+    if (status.state === "on" || status.state === "starting") disable()
+    else await enable()
+  }
+
+  function setOpen(value) {
+    open = value
+    host.hidden = !value
+    render()
+  }
+  chip.addEventListener("click", () => setOpen(!open))
+  document.addEventListener("pointerdown", event => {
+    if (open && !host.contains(event.target) && !chip.contains(event.target)) setOpen(false)
+  })
+  document.addEventListener("keydown", event => {
+    if (open && event.key === "Escape") setOpen(false)
+  })
+
   host.addEventListener("click", async (event) => {
     const act = event.target.closest("[data-act]")?.dataset.act
-    if (act === "camera-toggle") {
-      const status = tracker.status()
-      if (status.state === "on" || status.state === "starting") disable()
-      else await enable()
+    if (act === "camera-close") setOpen(false)
+    else if (act === "camera-toggle") {
+      await toggleCamera()
     } else if (act === "camera-export") {
       const entries = log.entries().length
       if (!entries) { logNote.textContent = "还没有可导出的记录：需要戒指和摄像头判断不一致时才会记录"; return }
@@ -198,8 +222,10 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
   // stale while the player watched them. Cheap: text in an open panel, twice a second.
   setInterval(() => { if (!host.closest("[hidden]")) render() }, 500)
 
+  setOpen(false)
   return {
     render,
+    close: () => setOpen(false),
     // Shown once, on the home screen, because a camera that is "recommended" but only reachable
     // through a panel is not discoverable. getUserMedia is never called before this is answered:
     // asking the browser for permission before explaining why is the nagging the design forbids.
@@ -209,7 +235,7 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
       offer.innerHTML = `
         <div class="camera-offer-card">
           <strong>要用摄像头吗？（可选）</strong>
-          <p>戒指分不清上挥和下挥——两者的旋转几乎一样。摄像头能看出手往哪儿动，补上这一点。<br>只在本机运行，画面不会离开这台电脑，随时可以在「指环」面板里关掉。</p>
+          <p>摄像头跟踪双手位置，并辅助挥拍方向判断。<br>只在本机运行，画面不会离开这台电脑，随时可以在「摄像头」面板里关掉。</p>
           <div class="camera-offer-actions">
             <button type="button" data-act="camera-yes" class="candy mint">开启摄像头</button>
             <button type="button" data-act="camera-no" class="candy plain">先不用</button>

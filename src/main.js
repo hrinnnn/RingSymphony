@@ -117,6 +117,7 @@ levelButton("♫", "var(--mint)", "自由指挥 · 萨蒂", "第一号吉诺佩�
 PIECES.forEach((piece) => levelButton("♪", "var(--gold, #e6c98a)", piece.title, piece.sub, piece.tag, () => beginPiece(piece)))
 
 function setMode(next) {
+  cameraPanel.close?.()
   if (mode === "free" && next !== "free") {
     pointer = null
     for (const hand of FREE_HANDS) {
@@ -673,7 +674,7 @@ const cameraPanel = createCameraPanel({
   tracker: camera,
   log: cameraLog,
   chip: document.querySelector("#camera-btn"),
-  host: ring.cameraHost,
+  host: document.querySelector("#camera-panel"),
   offer: document.querySelector("#camera-offer"),
 })
 // A stored "on" is honoured without asking again; anything else leaves getUserMedia uncalled.

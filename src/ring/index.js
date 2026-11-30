@@ -17,5 +17,5 @@ export function startRing({ onGesture, onMotion, motionActive, onPreview, previe
     input,
   })
   input.connect()
-  return { input, reportError: panel.report, clearTiming: panel.clearTiming, resetGestureState: input.resetGestureState, openPanel: panel.open, closePanel: panel.close, cameraHost: panel.cameraHost, renderPanel: panel.open }
+  return { input, reportError: panel.report, clearTiming: panel.clearTiming, resetGestureState: input.resetGestureState, openPanel: panel.open, closePanel: panel.close, renderPanel: panel.open }
 }
