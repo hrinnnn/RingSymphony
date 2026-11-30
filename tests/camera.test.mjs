@@ -502,3 +502,24 @@ console.log('tracker notification tests passed')
 }
 
 console.log('overlay box tests passed')
+
+// Cursor positions must disappear immediately with their own hand, including out-of-frame data.
+{
+  let time = 1
+  const tracker = createCameraTracker({ now: () => time })
+  const hand = (x, y) => Array.from({ length: 21 }, () => ({ x, y, z: 0 }))
+  tracker.__observe({ handedness: [[{ categoryName: 'Left' }], [{ categoryName: 'Right' }]],
+    landmarks: [hand(0.7, 0.5), hand(0.3, 0.5)] }, time)
+  assert.deepEqual(tracker.hand('left'), { x: 0.7, y: 0.5, t: time })
+  assert.deepEqual(tracker.hand('right'), { x: 0.3, y: 0.5, t: time })
+  time += 0.02
+  tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(0.3, 0.5)] }, time)
+  assert.equal(tracker.hand('left'), null, 'a missing hand must not return its last buffered position')
+  assert.ok(tracker.hand('right'))
+  time += 0.02
+  tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(-0.1, 0.5)] }, time)
+  assert.equal(tracker.hand('right'), null, 'offscreen tracking must not pin the cursor to an edge')
+  tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(0.3, 0.5)] }, time)
+  time += 0.5
+  assert.equal(tracker.hand('right'), null, 'stale frames must not remain usable')
+}

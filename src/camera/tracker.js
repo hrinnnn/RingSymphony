@@ -8,6 +8,7 @@
 // 14MB of wasm into the page for players who never turn the camera on, and it would make this
 // module unimportable under Node, which the helper tests need.
 import { cameraDirection } from "./direction.js"
+import { createFrameBudget } from "./frame-budget.js"
 
 // MediaPipe landmark indices. The wrist and the base of the middle finger straddle the palm, so
 // their midpoint tracks the hand as a whole rather than a finger that happens to be extended.
@@ -46,6 +47,8 @@ export function createCameraTracker({
   now = () => performance.now() / 1000,
   modelPath = "/models/hand_landmarker.task",
   wasmPath = "/mediapipe",
+  getUserMedia = (constraints) => navigator.mediaDevices.getUserMedia(constraints),
+  loadVision = () => import("@mediapipe/tasks-vision"),
 } = {}) {
   const buffers = { left: [], right: [] }
   const listeners = new Set()
@@ -55,11 +58,13 @@ export function createCameraTracker({
   let stream = null
   let landmarker = null
   let running = false
+  let generation = 0
   let frameTimes = []
   let contradicted = 0
   let lastSignature = ""
   let lastEmit = 0
   let failures = 0
+  let frameBudget = createFrameBudget()
   const reasons = new Map()
 
   function emit() {
@@ -85,6 +90,7 @@ export function createCameraTracker({
     contradicted = 0
     frameTimes = []
     state.fps = 0
+    frameBudget = createFrameBudget()
   }
 
   function observe(result, t) {
@@ -149,16 +155,18 @@ export function createCameraTracker({
     }
   }
 
-  function loop() {
-    if (!running || !video || !landmarker) return
+  function loop(session) {
+    if (session !== generation || !running || !video || !landmarker) return
     const schedule = () => {
-      if (!running) return
-      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => loop())
-      else requestAnimationFrame(() => loop())
+      if (session !== generation || !running) return
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => loop(session))
+      else requestAnimationFrame(() => loop(session))
     }
     // A hidden tab stops delivering frames; whatever is buffered goes stale, and
     // cameraDirection's own staleness check is what stops a stale verdict being trusted.
     if (video.readyState < 2) return schedule()
+    const started = now()
+    if (globalThis.document?.hidden || !frameBudget.take(video.currentTime, started)) return schedule()
     try {
       const t = now()
       // detectForVideo wants a monotonically increasing millisecond timestamp of its own; the
@@ -173,6 +181,7 @@ export function createCameraTracker({
       failures += 1
       if (failures === 30) setState("error", `识别失败：${error?.message ?? error}`)
     }
+    frameBudget.finish(Math.max(0, now() - started))
     schedule()
   }
 
@@ -186,17 +195,29 @@ export function createCameraTracker({
 
     async enable() {
       if (running) return true
+      if (state.state === "starting") return false
+      const session = ++generation
       setState("starting")
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+        const opened = await getUserMedia({ video: {
+          width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 },
+        } })
+        if (session !== generation) {
+          opened.getTracks().forEach(track => track.stop())
+          return false
+        }
+        stream = opened
       } catch (error) {
+        if (session !== generation) return false
         setState(error?.name === "NotAllowedError" ? "denied" : "error", error?.message ?? String(error))
         return false
       }
       try {
-        const { FilesetResolver, HandLandmarker } = await import("@mediapipe/tasks-vision")
+        const { FilesetResolver, HandLandmarker } = await loadVision()
+        if (session !== generation) return false
         const fileset = await FilesetResolver.forVisionTasks(wasmPath)
-        landmarker = await HandLandmarker.createFromOptions(fileset, {
+        if (session !== generation) return false
+        const created = await HandLandmarker.createFromOptions(fileset, {
           baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
           runningMode: "VIDEO",
           numHands: 2,
@@ -209,7 +230,13 @@ export function createCameraTracker({
           minHandPresenceConfidence: 0.3,
           minTrackingConfidence: 0.3,
         })
+        if (session !== generation) {
+          created.close()
+          return false
+        }
+        landmarker = created
       } catch (error) {
+        if (session !== generation) return false
         stream?.getTracks().forEach((track) => track.stop())
         stream = null
         setState("error", error?.message ?? String(error))
@@ -221,24 +248,32 @@ export function createCameraTracker({
       video.muted = true
       video.srcObject = stream
       await video.play().catch(() => {})
+      if (session !== generation) return false
       // Permission can be revoked from the browser UI mid-level. The track ending is how that
       // arrives, and it must land as "no camera" rather than as an exception during a beat.
-      for (const track of stream.getTracks()) track.addEventListener("ended", () => this.disable("denied"))
+      for (const track of stream.getTracks()) track.addEventListener("ended", () => {
+        if (session === generation) this.disable("denied")
+      })
 
       running = true
       forget()
       setState("on")
-      loop()
+      loop(session)
       return true
     },
 
     disable(reason = "off") {
+      generation += 1
       running = false
       stream?.getTracks().forEach((track) => track.stop())
       stream = null
       landmarker?.close?.()
       landmarker = null
-      if (video) video.srcObject = null
+      if (video) {
+        video.pause?.()
+        video.srcObject = null
+        video.remove?.()
+      }
       video = null
       forget()
       setState(reason)
@@ -249,8 +284,8 @@ export function createCameraTracker({
     // Latest palm position in the camera image, 0..1, or null if the hand has left.
     hand(role) {
       const frame = buffers[role]?.at(-1)
-      if (!frame || performance.now() / 1000 - frame.t > 0.4) return null
-      return { x: frame.x, y: frame.y }
+      if (!state.hands[role] || !frame?.inFrame || now() - frame.t > 0.4) return null
+      return { x: frame.x, y: frame.y, t: frame.t }
     },
 
     verdict(hand, pageTime) {
