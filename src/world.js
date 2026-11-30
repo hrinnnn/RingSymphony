@@ -632,6 +632,7 @@ export function createWorld(canvas, laneCanvas) {
   const left = hand(false), right = hand(true)
   const laneDepth = 1.65
   const laneTexture = new THREE.CanvasTexture(laneCanvas)
+  let laneRevision = -1
   laneTexture.colorSpace = THREE.SRGBColorSpace
   let laneWidth = laneCanvas.width, laneHeight = laneCanvas.height
   const lanePlane = mesh(camera, new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
@@ -1245,7 +1246,10 @@ export function createWorld(canvas, laneCanvas) {
         laneWidth = laneCanvas.width
         laneHeight = laneCanvas.height
       }
-      laneTexture.needsUpdate = true
+      if (laneRevision !== laneCanvas.laneRevision) {
+        laneTexture.needsUpdate = true
+        laneRevision = laneCanvas.laneRevision
+      }
     }
     renderer.render(scene, camera)
   }

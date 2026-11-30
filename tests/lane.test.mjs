@@ -72,3 +72,29 @@ for (const [hand, grade, time] of [["right", "perfect", 2], ["left", "miss", 2.5
 }
 
 console.log("Lane: depth flight, opposite hands, and a quiet page pass")
+
+// Idle effects must not clear and upload a full-resolution canvas every display frame.
+{
+  let clears = 0
+  const g = new Proxy({}, { get: (target, key) => key === 'clearRect' ? () => clears++ :
+    (target[key] ?? (() => {})), set: (target, key, value) => { target[key] = value; return true } })
+  const canvas = { getContext: () => g, getBoundingClientRect: () => ({ width: 1200, height: 800 }) }
+  const lane = createLane(canvas)
+  lane.resize()
+  lane.update(0, { beat: 1 })
+  const revision = canvas.laneRevision
+  for (let i = 0; i < 100; i++) lane.update(i / 60, { beat: 1 })
+  assert.equal(clears, 1, 'idle effects clear once')
+  assert.equal(canvas.laneRevision, revision, 'unchanged pixels do not request another GPU upload')
+  lane.hit({ hand: 'right', kind: 'beat', time: 2 }, 'perfect', 0)
+  lane.update(2, { beat: 1 })
+  assert.ok(canvas.laneRevision > revision, 'a new judgement still redraws immediately')
+  lane.reset()
+  lane.update(2, { beat: 1 })
+  const afterReset = canvas.laneRevision
+  lane.update(3, { beat: 1 })
+  assert.equal(canvas.laneRevision, afterReset, 'reset clears the last effect once')
+  lane.resize()
+  lane.update(3, { beat: 1 })
+  assert.ok(canvas.laneRevision > afterReset, 'resize invalidates the texture')
+}

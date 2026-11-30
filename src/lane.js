@@ -59,6 +59,7 @@ export function createLane(canvas) {
   let radius = 0
   let landings = null
   const fx = []
+  let blank = false
 
   function resize() {
     const rect = canvas.getBoundingClientRect()
@@ -68,6 +69,8 @@ export function createLane(canvas) {
     height = rect.height
     canvas.width = Math.round(width * ratio)
     canvas.height = Math.round(height * ratio)
+    canvas.laneRevision = (canvas.laneRevision ?? 0) + 1
+    blank = false
     radius = laneLayout(width, height).r * 0.62
     landings = { left: beatLanding("left", width, height), right: beatLanding("right", width, height) }
   }
@@ -145,10 +148,12 @@ export function createLane(canvas) {
   function frame(now, chart) {
     if (!width) resize()
     if (!width) return
+    if (blank && (!chart || !fx.length)) return
     g.setTransform(ratio, 0, 0, ratio, 0, 0)
     g.clearRect(0, 0, width, height)
-    if (!chart) return
-    effects(now)
+    if (chart) effects(now)
+    blank = !chart || !fx.length
+    canvas.laneRevision = (canvas.laneRevision ?? 0) + 1
   }
 
   // `delta` is the signed gesture error in seconds, negative = early.

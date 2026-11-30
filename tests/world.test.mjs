@@ -27,6 +27,20 @@ const canvas = { getBoundingClientRect: () => ({ width, height, left: 0, top: 0 
 const laneCanvas = { width: 1440, height: 900 }
 const world = createWorld(canvas, laneCanvas)
 world.resize(); world.update(0, new Set())
+let effectsTexture
+rendered.scene.traverse(object => {
+  if (object.material?.map?.image === laneCanvas) effectsTexture = object.material.map
+})
+assert.ok(effectsTexture)
+world.setLevelHands(true)
+world.update(0, new Set())
+const effectsVersion = effectsTexture.version
+world.update(0.01, new Set())
+assert.equal(effectsTexture.version, effectsVersion, 'unchanged effects are not uploaded again')
+laneCanvas.laneRevision = 1
+world.update(0.02, new Set())
+assert.equal(effectsTexture.version, effectsVersion + 1, 'changed effects request one upload')
+world.setLevelHands(false)
 assert.equal(world.players.length, 13)
 const { scene, camera } = rendered
 let objects = 0
