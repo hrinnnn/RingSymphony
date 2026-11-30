@@ -15,6 +15,7 @@ const exercises = [
   { id: "beat-continuous", label: "右手连续打拍", hand: "right", count: 1, action: 16000, hint: "连续自然打拍。保持大约每秒一拍，左手放松。" },
   { id: "beat-left", label: "左手连续打拍", hand: "left", count: 1, action: 16000, hint: "用左手连续自然打拍，大约每秒一拍。保持手掌放松，不刻意前指。" },
   { id: "point", label: "左手向前一指", hand: "left", count: 10, hint: "每次向前指向屏幕一次，手腕放松，再收回。" },
+  { id: "point-right", label: "右手向前一指", hand: "right", count: 10, hint: "不用按按钮。每次用右手向前指向屏幕一次，手腕放松，再收回；左手自然放着。" },
   { id: "palm-up", label: "左手抬掌", hand: "left", count: 10, hint: "用舒适幅度抬掌，到顶略停一下，再回原位。" },
   { id: "palm-down", label: "左手压掌", hand: "left", count: 10, hint: "用舒适幅度压掌，到底略停一下，再回原位。" },
   { id: "fist-left", label: "左手握拳", hand: "left", count: 10, hint: "五指自然张开，提示亮起时握拳一次，停一下再松开。尽量避免挥腕。" },
@@ -548,7 +549,7 @@ window.addEventListener("message", (event) => {
   if (!frame || event.source !== frame.contentWindow || event.origin !== location.origin) return
   const data = event.data
   if (data?.type === "ringsymphony-capture:ready") {
-    gameStatus.textContent = "选一个关卡，录制会自动开始"
+    gameStatus.textContent = "选一个关卡或自由指挥，录制会自动开始"
   } else if (data?.type === "ringsymphony-capture:start" && !recording) {
     Object.assign(beginRecording("game", gameHands, data.atMs, data.id), {
       game: { level: data.level }, gaps: [], openGaps: new Map(),

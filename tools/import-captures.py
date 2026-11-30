@@ -67,6 +67,14 @@ def gameplay_for(record, origins, aliases):
             cleaned["t"] = round(event["t"] - origins[address][0], 6)
         cleaned["receivedMs"] = round(event["receivedAtMs"] - record["startAtMs"], 3)
         result["events"].append(cleaned)
+    if free := game.get("free"):
+        result["free"] = {key: value for key, value in free.items() if key not in ("samples", "actions")}
+        for kind in ("samples", "actions"):
+            result["free"][kind] = [
+                {**{key: value for key, value in item.items() if key != "receivedAtMs"},
+                 "receivedMs": round(item["receivedAtMs"] - record["startAtMs"], 3)}
+                for item in free.get(kind, [])
+            ]
     if report := game.get("report"):
         result["report"] = {key: report[key] for key in ("version", "assumption", "summary", "strokes")}
         result["report"]["summary"]["level"].pop("startedAt", None)

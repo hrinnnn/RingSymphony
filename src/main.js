@@ -113,7 +113,7 @@ function levelButton(icon, tone, title, detail, tag, onClick) {
   levelList.append(button)
 }
 STUDIES.forEach((study, i) => levelButton(["♪", "♩", "♬"][i], ["var(--pink)", "var(--sky)", "var(--butter)"][i], study.title, study.blurb, study.tag, () => begin(study)))
-if (!captureHost) levelButton("♫", "var(--mint)", "自由指挥 · 萨蒂", "第一号吉诺佩第 · 五声部室内乐<br>挥拍控制速度，点选乐手控制编排", "自由模式", beginFree)
+levelButton("♫", "var(--mint)", "自由指挥 · 萨蒂", "第一号吉诺佩第 · 五声部室内乐<br>挥拍控制速度，点选乐手控制编排", "自由模式", beginFree)
 PIECES.forEach((piece) => levelButton("♪", "var(--gold, #e6c98a)", piece.title, piece.sub, piece.tag, () => beginPiece(piece)))
 
 function setMode(next) {
@@ -160,9 +160,12 @@ function captureCanStart() {
 
 function startCapture(study) {
   if (!captureHost) return null
+  const free = mode === "free"
   capturedRun = {
     id: crypto.randomUUID(),
-    level: { title: study.title, bpm: chart.bpm, meter: chart.meter },
+    startedAtMs: performance.timeOrigin + performance.now(),
+    level: { title: study.title, bpm: free ? FREE_BPM : chart.bpm, meter: free ? FREE_METER : chart.meter,
+      mode: free ? "free" : "level" },
     settings: {
       latencyMs: Math.round(settings.latency * 1000),
       ringCompensationMs: Math.round(ring.input.compensation * 1000),
@@ -170,8 +173,10 @@ function startCapture(study) {
       camera: camera.status().state,
     },
     events: [],
+    ...(free && { free: { version: 1, sampleIntervalMs: 100, samples: [], actions: [],
+      assumption: "System observations and decisions, not labelled user intent." } }),
   }
-  captureMessage("start", { id: capturedRun.id, level: capturedRun.level, atMs: performance.timeOrigin + performance.now() })
+  captureMessage("start", { id: capturedRun.id, level: capturedRun.level, atMs: capturedRun.startedAtMs })
   return capturedRun
 }
 
@@ -183,13 +188,46 @@ function markCaptureClock(run) {
 
 function finishCapture(reason) {
   if (!capturedRun) return
+  if (capturedRun.free) sampleFreeCapture(true)
+  const game = capturedRun.free ? { ...capturedRun } : {
+    ...capturedRun, counts, cues, chart: { countIn: chart.countIn, duration: chart.duration, beat: chart.beat },
+    report: JSON.parse(gestureLog.toJSON()),
+  }
   captureMessage("finish", {
     id: capturedRun.id,
     reason,
-    game: { ...capturedRun, counts, cues, chart: { countIn: chart.countIn, duration: chart.duration, beat: chart.beat },
-      report: JSON.parse(gestureLog.toJSON()) },
+    game,
   })
   capturedRun = null
+}
+
+function ensureFreeCapture() {
+  if (captureHost && mode === "free" && freeReady && !capturedRun) {
+    const run = startCapture({ title: "自由指挥 · 第一号吉诺佩第" })
+    markCaptureClock(run)
+  }
+}
+
+function recordFreeAction(type, detail = {}) {
+  ensureFreeCapture()
+  capturedRun?.free?.actions.push({ type, receivedAtMs: performance.timeOrigin + performance.now(),
+    beat: Math.max(0, transportBeats()), ...detail, selection: [...freeSelection] })
+}
+
+function sampleFreeCapture(force = false) {
+  const free = capturedRun?.free
+  if (!free) return
+  const receivedAtMs = performance.timeOrigin + performance.now()
+  if (!force && receivedAtMs - (free.samples.at(-1)?.receivedAtMs ?? -Infinity) < free.sampleIntervalMs) return
+  const mix = freeMix()
+  free.samples.push({ receivedAtMs, beat: Math.max(0, transportBeats()), bpm: conductor.bpm,
+    playing: freePlaying, ending, selection: [...freeSelection], open: [...(mix?.open ?? [])],
+    pending: [...(mix?.pending ?? [])], solo: mix?.solo ?? null,
+    hands: Object.fromEntries(FREE_HANDS.map(hand => [hand, freeAims[hand] ? {
+      ...freeAims[hand], drawing: Boolean(ringLassos[hand] && !ringLassos[hand].cancelled), target: aimedSection(hand),
+    } : null])),
+    viewport: { width: view.clientWidth, height: view.clientHeight }, musicians: world.screenPositions(),
+  })
 }
 
 function scoreCue(cue, kind, delta, reason) {
@@ -347,12 +385,13 @@ function playCut(at = inputNow(), hand) {
 
 function playPoint(part, at = inputNow(), hand = "left") {
   if (mode === "free") {
-    if (!part) { freeSelection.clear(); return }
+    if (!part) { freeSelection.clear(); recordFreeAction("selection-clear", { hand }); return }
     if (freeSelection.has(part)) freeSelection.delete(part)
     else {
       freeSelection.add(part)
       world.pose(hand, "point", part)
     }
+    recordFreeAction("selection-toggle", { hand, part })
     return
   }
   if (!part || (mode !== "playing" && mode !== "count-in")) return
@@ -431,6 +470,7 @@ function sampleFreeAim() {
         lasso.cancelled = true
         lassoPaths[hand].setAttribute("d", "")
         delete handCursors[hand].dataset.drawing
+        recordFreeAction("tracking-lost", { hand })
       }
       if (lasso || !ring.input.live(hand)) freeAims[hand] = null
       else freeAims[hand] = { x: freeAims[hand]?.x ?? 0.5, y: freeAims[hand]?.y ?? 0.5, source: "ring" }
@@ -467,6 +507,7 @@ function freeRingButton(event) {
     freeAims[hand] ??= { x: 0.5, y: 0.5, source: "ring" }
     ringLassos[hand] = { hand, address, from: at, source: freeAims[hand].source, trail: [aimPixels(hand)] }
     handCursors[hand].dataset.drawing = "true"
+    recordFreeAction("lasso-start", { hand, source: freeAims[hand].source })
     return
   }
   if (matchesLasso(ringLasso, event)) {
@@ -482,12 +523,14 @@ function freeRingButton(event) {
     releasedLassos[hand] = { hand, address, from, until: at, moved: cancelled || length >= 36 }
     clearRingLasso(hand)
     if (cancelled) {
+      recordFreeAction("lasso-cancel", { hand, source: ringLasso.source, trail })
       return
     }
     if (hasLassoArea(trail)) {
       const parts = lassoParts(trail, world.screenPositions())
       parts.forEach(part => freeSelection.add(part))
       world.pose(hand, "circle")
+      recordFreeAction("lasso-select", { hand, source: ringLasso.source, trail, parts })
     } else if (length < 36) {
       if (command === "long") freeStop(hand)
       else if (command === "double") {
@@ -499,6 +542,7 @@ function freeRingButton(event) {
         if (part) playPoint(part, inputNow(), hand)
       }
     } else {
+      recordFreeAction("lasso-reject", { hand, source: ringLasso.source, trail, reason: "no-area" })
     }
     return
   }
@@ -510,6 +554,10 @@ function freeRingButton(event) {
 function onRing(event) {
   if (mode === "free") {
     if (!freeReady) return
+    ensureFreeCapture()
+    const receivedAtMs = performance.timeOrigin + performance.now()
+    capturedRun?.events.push({ ...event, receivedAtMs,
+      at: (receivedAtMs - capturedRun.startedAtMs) / 1000 - event.age })
     if (ending) return
     const snapshot = ring.input.snapshot()
     const calibration = snapshot.palmCalibration
@@ -904,6 +952,10 @@ async function beginFree() {
         if (mode !== "free" || swingEar !== sessionEar) return
         freePlaying = false
         ending = false
+        if (capturedRun?.free) {
+          recordFreeAction("performance-ended")
+          finishCapture("complete")
+        }
         conductor.reset()
         swingEar.reset()
         freeSelection.clear()
@@ -912,6 +964,8 @@ async function beginFree() {
     })
     if (ready === false || mode !== "free" || swingEar !== sessionEar) return
     freeReady = true
+    ensureFreeCapture()
+    sampleFreeCapture(true)
   } catch (error) {
     if (mode !== "free" || swingEar !== sessionEar) return
     console.error(error)
@@ -924,6 +978,7 @@ const names = (list) => list.map((part) => PART_INFO[part].name).join("、")
 
 function freeStart(hand = "left") {
   if (!freeReady || ending) return
+  ensureFreeCapture()
   const list = [...freeSelection]
   if (freePlaying) {
     const run = freeMix()
@@ -932,6 +987,7 @@ function freeStart(hand = "left") {
       world.pose(hand, "point", changed[0])
       toast(`${names(changed)} · 下一拍加入`)
       freeSelection.clear()
+      recordFreeAction("sections-start", { hand, parts: changed })
     } else if (!list.length) toast("点选或圈选要起奏的乐手")
     return
   }
@@ -939,6 +995,7 @@ function freeStart(hand = "left") {
   dynamics = 1
   freePlaying = playFree(list.length ? list : PARTS)
   if (freePlaying) freeSelection.clear()
+  recordFreeAction("performance-start", { hand, parts: list.length ? list : PARTS, accepted: freePlaying })
 }
 
 function freeStop(hand = "left") {
@@ -949,10 +1006,12 @@ function freeStop(hand = "left") {
       world.pose(hand, "fist")
       toast(`${names(changed)} · 下一拍停止`)
       freeSelection.clear()
+      recordFreeAction("sections-stop", { hand, parts: changed })
     }
     return
   }
   ending = true
+  recordFreeAction("performance-stop", { hand })
   world.pose(hand, "fist")
   endFree()
 }
@@ -963,6 +1022,7 @@ function freeSolo() {
   const part = freeSelection.values().next().value ?? null
   if (queueFreeSolo(part)) {
     freeSelection.clear()
+    recordFreeAction("solo", { part })
     toast(part ? "下一个两小节边界换领奏" : "下一个两小节边界回到合奏")
   }
 }
@@ -978,6 +1038,7 @@ function freeNudge(direction, hand = "left") {
     setDynamics(dynamics, duration)
   }
   const target = freeSelection.size ? names([...freeSelection]) : "全体"
+  recordFreeAction("dynamics", { hand, direction, dynamics })
   toast(`${target} · ${direction === "up" ? "渐强" : "渐弱"}`)
 }
 
@@ -994,6 +1055,7 @@ function freeBeat(direction, hand = "right", at = performance.now() / 1000, stro
     setTempo(bpm, stroke?.age)
     tallyEl.textContent = String(Math.round(bpm))
   }
+  recordFreeAction("beat", { hand, direction, bpm: conductor.bpm })
 }
 
 function freeAction(act) {
@@ -1082,6 +1144,7 @@ function freeLoop() {
     selected, pending, solo: run?.solo ? new Set([run.solo]) : null, dynamics: currentDynamics(),
     beatPhase: beats % 1, beatHz: FREE_BPM / 60,
   })
+  sampleFreeCapture()
 }
 
 function loop() {

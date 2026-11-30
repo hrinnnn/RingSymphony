@@ -420,6 +420,33 @@ try {
   assert.ok(!completedGroups.some(group => group.file === firstSave.saved))
   assert.deepEqual(JSON.parse(await readFile(join(directory, firstSave.saved), "utf8")), file)
 
+  const rightPoint = { ...record, id: randomUUID(), hands: { test: "right" }, performingHand: "right",
+    exercise: "point-right", bpm: undefined, plannedCount: 1, trials: [{ shownAtMs: 0, endedAtMs: 100 }] }
+  response = await post(rightPoint)
+  assert.equal(response.status, 201)
+  const pointSave = await response.json()
+  assert.equal(pointSave.completedGroup.exercise, "point-right")
+  assert.equal(pointSave.completedGroup.performingHand, "right")
+
+  const freeGame = { version: 1, kind: "game", id: randomUUID(), startedAt: new Date().toISOString(),
+    startAtMs: 10000, durationMs: 1000, finishReason: "returned", hands: { test: "right" },
+    playerId: "P01", gaps: [], buttons: [], frames: [
+      { address: "test", hand: "right", timestamp: 80, sequence: 1, receivedMs: 0, acc: rest, gyr: [0, 0, 0] },
+    ], game: { level: { title: "自由指挥", mode: "free" }, events: [], free: {
+      version: 1, samples: [{ receivedAtMs: 10100, hands: { right: { x: 0.5, y: 0.4 } } }],
+      actions: [{ receivedAtMs: 10200, type: "lasso-select", hand: "right", parts: ["flute"] }],
+    } } }
+  response = await post(freeGame)
+  assert.equal(response.status, 201)
+  const freeSave = await response.json()
+  const freeSession = JSON.parse(await readFile(join(directory, freeSave.saved, "game.json"), "utf8"))
+  assert.deepEqual(freeSession.game, freeGame.game, "free cursor and decision records must survive disk storage")
+  assert.equal(freeSession.frameCount, 1)
+  assert.equal(freeSession.frames, undefined)
+  const rawFrames = (await readFile(join(directory, freeSave.saved, "imu.jsonl"), "utf8")).trim().split('\n').map(JSON.parse)
+  assert.deepEqual(rawFrames[1], freeGame.frames[0])
+  response = await post(freeGame)
+  assert.equal((await response.json()).saved, freeSave.saved, "retrying a free save must not duplicate it")
 } finally {
   await new Promise(resolve => server.close(resolve))
   await rm(directory, { recursive: true })

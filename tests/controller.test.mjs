@@ -780,3 +780,71 @@ ringButton('long', 'left')
 assert.equal(pageHits.at(-1)[0].kind, 'cut')
 assert.equal(pageHits.at(-1)[1], 'good', 'long press can close one beat early')
 console.log('Ring buttons: level entrances, circles, cutoff timing and free conducting pass')
+
+// Run the real controller in its embedded capture mode, including a null chart in free mode.
+nodes.clear()
+ringLive.clear()
+const captureMessages = []
+const captureParent = { postMessage: (message, origin) => captureMessages.push({ ...structuredClone(message), origin }) }
+window.parent = captureParent
+window.location = { search: '?capture=1&left=left-device&right=right-device', origin: 'http://127.0.0.1:5173' }
+await import('data:text/javascript;base64,' + Buffer.from(`const {${names}}=globalThis.__controller;\n${source}\n// embedded capture`).toString('base64'))
+const capturedFreeButton = node('#level-list').children.find(button => button.innerHTML.includes('自由指挥'))
+assert.ok(capturedFreeButton, 'free mode must be available in the capture iframe')
+const messages = action => captureMessages.filter(message => message.type === `ringsymphony-capture:${action}`)
+await capturedFreeButton.handlers.click()
+assert.equal(messages('start').length, 0, 'free recording waits for the selected rings')
+ringLive.add('left'); ringLive.add('right')
+now = 50000
+performance.now = () => now
+await capturedFreeButton.handlers.click()
+assert.equal(messages('start').length, 1)
+assert.equal(messages('start')[0].level.mode, 'free')
+assert.equal(messages('start')[0].origin, window.location.origin)
+screenPositions = [{ part: 'flute', x: 550, y: 350 }]
+cameraTo(100, 250)
+cameraTo(450, 250, 'right')
+now += 100
+tick(0)
+const captureButton = action => gesture('button', 'right', { action, address: 'right-device' })
+captureButton('down')
+for (const [x, y] of [[650, 250], [650, 450], [450, 450], [450, 250]]) {
+  now += 150
+  cameraTo(x, y, 'right')
+}
+captureButton('up')
+now += 300
+gesture('strike', 'right', { address: 'right-device' })
+tick(0)
+audio.ended()
+const completedFree = messages('finish').at(-1)
+assert.equal(completedFree.reason, 'complete')
+assert.equal(completedFree.id, messages('start')[0].id)
+assert.equal(completedFree.game.chart, undefined, 'free capture has no stale rhythm chart or scoring report')
+assert.equal(completedFree.game.counts, undefined)
+assert.equal(completedFree.game.report, undefined)
+assert.deepEqual(completedFree.game.events.map(event => event.type), ['button', 'button', 'strike'])
+assert.ok(completedFree.game.free.actions.some(action => action.type === 'lasso-select' && action.hand === 'right' && action.parts.includes('flute')))
+assert.ok(completedFree.game.free.actions.some(action => action.type === 'performance-start' && action.parts.includes('flute')))
+assert.ok(completedFree.game.free.samples.some(sample => sample.hands.left && sample.hands.right))
+assert.ok(completedFree.game.free.samples.some(sample => sample.hands.right?.drawing))
+assert.equal(completedFree.game.free.samples.at(-1).playing, false)
+const finishedCount = messages('finish').length
+node('#exit').handlers.click()
+assert.equal(messages('finish').length, finishedCount, 'returning after completion must not save twice')
+await capturedFreeButton.handlers.click()
+key('f')
+key('g')
+audio.ended()
+assert.equal(messages('finish').at(-1).reason, 'complete')
+key('f')
+assert.equal(messages('start').length, 3, 'a new performance gets its own capture ID')
+keys.message({ source: captureParent, origin: window.location.origin, data: { type: 'ringsymphony-capture:stop' } })
+assert.equal(messages('finish').at(-1).reason, 'stopped')
+assert.equal(messages('closed').length, 1)
+await capturedFreeButton.handlers.click()
+node('#exit').handlers.click()
+assert.equal(messages('finish').at(-1).reason, 'returned', 'returning before playing also saves without a chart')
+assert.equal(new Set(messages('start').map(message => message.id)).size, messages('start').length)
+performance.now = realNow
+console.log('Embedded free capture: availability, ring gating, both cursors, lasso decisions, raw events, completion, restart and return pass')

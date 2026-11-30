@@ -13,6 +13,44 @@ spec.loader.exec_module(capture)
 
 
 class ImportTests(unittest.TestCase):
+    def test_free_capture_preserves_cursor_and_decision_records(self):
+        record = {"kind": "game", "durationMs": 1000, "finishReason": "returned", "startAtMs": 10000,
+                  "hands": {"A": "right"}, "gaps": [], "game": {
+                      "level": {"title": "自由指挥", "mode": "free"},
+                      "clock": {"atMs": 10000, "songSeconds": 0},
+                      "events": [{"address": "A", "hand": "right", "type": "strike", "t": 80.1,
+                                  "receivedAtMs": 10200}],
+                      "free": {"version": 1, "sampleIntervalMs": 100,
+                               "samples": [{"receivedAtMs": 10100, "hands": {"left": None,
+                                            "right": {"x": 0.5, "y": 0.4, "source": "camera", "drawing": True}}}],
+                               "actions": [{"receivedAtMs": 10150, "type": "lasso-select", "hand": "right",
+                                            "parts": ["flute"], "trail": [{"x": 10, "y": 20}]}]}}}
+        frames = [{"address": "A", "hand": "right", "timestamp": 80.0, "sequence": 1,
+                   "receivedMs": 0, "acc": [0, 0, 9.81], "gyr": [0, 0, 0]}]
+        imported = capture.session_for(record, frames, {"A": "ring-01"})
+        game = imported["game"]
+        self.assertEqual(game["level"]["mode"], "free")
+        self.assertNotIn("chart", game)
+        self.assertEqual(game["events"][0]["device"], "ring-01")
+        self.assertEqual(game["events"][0]["t"], 0.1)
+        self.assertEqual(game["events"][0]["receivedMs"], 200)
+        self.assertEqual(game["free"]["samples"][0]["receivedMs"], 100)
+        self.assertTrue(game["free"]["samples"][0]["hands"]["right"]["drawing"])
+        action = game["free"]["actions"][0]
+        self.assertEqual(action["receivedMs"], 150)
+        self.assertEqual(action["parts"], ["flute"])
+        self.assertEqual(action["trail"], [{"x": 10, "y": 20}])
+        self.assertNotIn("receivedAtMs", action)
+
+    def test_right_point_keeps_its_hand_and_exercise_label(self):
+        record = {"kind": "group", "durationMs": 100, "finishReason": "complete",
+                  "hands": {"A": "right"}, "exercise": "point-right", "performingHand": "right",
+                  "plannedCount": 1, "trials": [{"shownAtMs": 0, "endedAtMs": 100}]}
+        imported = capture.session_for(record, [], {"A": "ring-01"})
+        self.assertEqual(imported["exercise"], "point-right")
+        self.assertEqual(imported["performingHand"], "right")
+        self.assertEqual(set(imported["streams"]), {"right"})
+
     def test_group_and_game_buttons_use_their_own_device_time_origin(self):
         hands = {"left-address": "left", "right-address": "right"}
         left = {"hand": "left", "address": "left-address", "timestamp": 150.000,

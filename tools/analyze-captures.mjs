@@ -62,7 +62,7 @@ function expectedType(group) {
   if (group.exercise.startsWith("fist-")) return "fist"
   if (group.exercise.startsWith("circle-")) return "circle"
   if (group.exercise.startsWith("palm-")) return "palm"
-  if (group.exercise === "point") return "strike"
+  if (group.exercise === "point" || group.exercise === "point-right") return "strike"
   return null
 }
 
