@@ -1,6 +1,8 @@
 import asyncio
 import json
 import logging
+from pathlib import Path
+import shutil
 import struct
 import types
 import unittest
@@ -11,12 +13,9 @@ from bridge.ble_bridge import (
     RX, SERVICE, TX, Bridge, RingStream, connect_ring, decode_notification, run,
 )
 
-try:
-    from websockets.asyncio.client import connect
-    from websockets.asyncio.server import serve
-    from websockets.exceptions import InvalidStatus
-except ImportError:
-    serve = None
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from websockets.exceptions import InvalidStatus
 
 
 def header(command, subtype, sequence, count, uptime):
@@ -90,7 +89,6 @@ class DecodeTests(unittest.TestCase):
             self.assertIsNone(LOCAL_ORIGIN.match(origin))
 
 
-@unittest.skipIf(serve is None, "websockets 14+ is required for loopback tests")
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_scanner_retries_the_same_device_with_a_two_ring_limit(self):
         devices = [types.SimpleNamespace(address=address, name=f"Ringo {address}") for address in "ABC"]
@@ -141,14 +139,54 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 async with connect(url, origin=origin) as client:
                     async def read():
                         return json.loads(await asyncio.wait_for(client.recv(), 1))
-                    self.assertEqual(await read(), {"type": "bridge", "tcp": True, "source": "ble"})
+                    self.assertEqual(await read(), {"type": "bridge", "source": "ble"})
                     self.assertEqual(await read(), {"type": "status", "rings": [ring.status()]})
-                    packet = header(0x27, 2, 1, 2, 1000)
-                    bridge.publish(next(ring.messages(packet)))
-                    self.assertEqual((await read())["action"], "click")
+                    for code, (action, _) in enumerate(BUTTONS):
+                        packet = header(0x27, 2, code, code, 1000 + code * 5)
+                        bridge.publish(next(ring.messages(packet)))
+                        self.assertEqual((await read())["action"], action)
+                    for message in ring.messages(RAW):
+                        bridge.publish(message)
+                        self.assertEqual(await read(), message)
+                    ring.connected = False
+                    bridge.publish(bridge.status())
+                    self.assertFalse((await read())["rings"][0]["connected"])
+                    ring.connected = True
             with self.assertRaises(InvalidStatus):
                 async with connect(url, origin="https://other.example"):
                     self.fail("a remote origin reached the bridge")
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for game input integration")
+    async def test_ble_notifications_reach_real_game_input(self):
+        bridge = Bridge()
+        ring = RingStream("A", "Ringo Right", connected=True)
+        bridge.rings['a'] = ring
+        async with serve(bridge.handle, "127.0.0.1", 0, origins=[None, LOCAL_ORIGIN]) as server:
+            port = server.sockets[0].getsockname()[1]
+            fixture = Path(__file__).parent / 'fixtures' / 'ble-input.mjs'
+            process = await asyncio.create_subprocess_exec(shutil.which('node'), str(fixture),
+                f'ws://127.0.0.1:{port}', stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            async def transmit():
+                while not bridge.clients:
+                    await asyncio.sleep(0.01)
+                for message in ring.messages(RAW):
+                    bridge.publish(message)
+                for code in range(len(BUTTONS)):
+                    bridge.publish(next(ring.messages(header(0x27, 2, code, code, 1015 + code * 5))))
+                return await process.communicate()
+            try:
+                stdout, stderr = await asyncio.wait_for(transmit(), 8)
+                self.assertEqual(process.returncode, 0, stderr.decode())
+                result = json.loads(stdout)
+                self.assertEqual(result['actions'], [action for action, _ in BUTTONS])
+                self.assertEqual(result['hands'], ['right'] * len(BUTTONS))
+                self.assertTrue(result['live'])
+                self.assertEqual(result['source'], 'ble')
+                self.assertFalse(result['studio'])
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
 
     async def test_gatt_setup_and_reconnect(self):
         ring = RingStream("A", "Ringo Left")

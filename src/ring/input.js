@@ -1,4 +1,4 @@
-// Connects to the Ring Studio bridge (WebSocket), keeps per-ring clock/role state and turns IMU frames into gestures.
+// Connects to a local ring bridge (WebSocket), keeps per-ring clock/role state and turns IMU frames into gestures.
 // Gesture events carry `age`: seconds between the gesture happening and "now", so the game can place it on its own clock.
 import { createBeatDetector, createGravity, createHandDetector } from "./detectors.js"
 import { DIRECTIONS, DIRECTION_NAMES, SAMPLES_PER_DIRECTION, createDirectionCalibration, createReturnFilter, directionFeature, directionFeatureResult } from "./direction.js"
@@ -667,7 +667,7 @@ export function createRingInput({
       for (const ring of rings.values()) if (!seen.has(ring.address)) ring.connected = false
       allocate()
     } else if (message.type === "bridge") {
-      link.studio = Boolean(message.tcp)
+      link.studio = message.source !== "ble" && Boolean(message.tcp)
       if (message.source === "ble") link.source = "ble"
       else delete link.source
     }

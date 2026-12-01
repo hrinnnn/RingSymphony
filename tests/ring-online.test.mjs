@@ -156,7 +156,7 @@ for (const rotate of [([x, y, z]) => [z, x, y], ([x, y, z]) => [x, -y, -z], ([x,
   const events = []
   const input = createRingInput({ now: () => now, WebSocketImpl: null, boundHands: { left: "L" },
     onEvent: event => events.push(event) })
-  input.feed({ type: "bridge", tcp: true, source: "ble" })
+  input.feed({ type: "bridge", source: "ble" })
   input.feed(button)
   assert.equal(events.length, 0, "a button cannot allocate a hand")
   input.feed({ type: "status", rings: [{ address: "L", name: "Ringo L", connected: true }] })
@@ -174,6 +174,9 @@ for (const rotate of [([x, y, z]) => [z, x, y], ([x, y, z]) => [x, -y, -z], ([x,
   assert.equal(input.snapshot().lastByHand.left.label, "单击")
   assert.equal(input.snapshot().lastButtonByHand.left.count, 1)
   assert.equal(input.snapshot().link.source, "ble")
+  assert.equal(input.snapshot().link.studio, false, "direct BLE needs no Studio TCP connection")
+  input.feed({ type: "bridge", tcp: true, source: "ble" })
+  assert.equal(input.snapshot().link.studio, false, "legacy BLE announcements must not imply a Studio connection")
   input.feed({ type: "bridge", tcp: true })
   assert.deepEqual(input.snapshot().link, { open: false, studio: true })
 }

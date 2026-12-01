@@ -203,8 +203,8 @@ export function createRingPanel({ button, panel, input }) {
     button.textContent = !snap.link.open ? "指环 · 桥接未连接" : live.length ? `指环 · ${live.length} 枚在线` : "指环 · 等待数据"
     if (!open && !rerecordDialog.open) return
     linkEl.textContent = !snap.link.open
-      ? "未连接到桥接服务：请运行 npm run ring"
-      : snap.link.source === "ble" ? "BLE 桥接已启动 · 支持戒指按钮"
+      ? "未连接到桥接服务：请运行 npm run ring（蓝牙直连）"
+      : snap.link.source === "ble" ? "蓝牙直连已启动 · IMU 与按钮事件已接入"
       : snap.link.studio ? "桥接已连接 Ring Studio" : "桥接已启动，等待 Ring Studio (127.0.0.1:17888)"
     listEl.replaceChildren(...snap.rings.map((ring) => {
       const li = document.createElement("li")

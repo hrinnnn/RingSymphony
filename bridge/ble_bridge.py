@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["bleak>=0.22,<3", "websockets>=14,<17"]
 # ///
-"""Connect up to two Ringo rings and publish Ring Studio-compatible JSON."""
+"""Connect up to two Ringo rings directly over BLE; stream IMU and buttons to the game."""
 
 import argparse
 import asyncio
@@ -128,7 +128,7 @@ class Bridge:
         return {"type": "status", "rings": [ring.status() for ring in self.rings.values()]}
 
     async def handle(self, connection):
-        await connection.send(json.dumps({"type": "bridge", "tcp": True, "source": "ble"}))
+        await connection.send(json.dumps({"type": "bridge", "source": "ble"}))
         await connection.send(json.dumps(self.status()))
         self.clients.add(connection)
         try:

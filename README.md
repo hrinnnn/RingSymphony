@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-浏览器打开终端里的本地地址。第一次点击关卡时才会出声。
+浏览器打开终端里的本地地址。第一次点击关卡时才会出声。使用指环时先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，另开终端运行 `npm run ring`，通过蓝牙直接连接指环，无需启动 Ring Studio。
 
 ## 怎么玩
 
@@ -77,19 +77,19 @@ S 让选中的一位乐手在下一个两小节边界接过主旋律，其他声
 
 ### 启动
 
-两种桥接都使用本机 WebSocket `ws://127.0.0.1:8787`，按使用场景选一个启动。另开一个终端运行 `npm run dev`，在游戏右上角「指环」面板查看连接和手势。
+默认使用独立 BLE Bridge：`指环 → 蓝牙 → BLE Bridge → ws://127.0.0.1:8787 → 游戏`。IMU、按下、松开、单击、长按、双击及设备状态共用这一条 WebSocket，不需要 Studio 或 TCP 17888。游戏和采集页默认连接同一 IPv4 回环地址。另开终端运行 `npm run dev`，在游戏右上角「指环」面板查看连接和手势。
 
-#### 使用自建 BLE Bridge（含按钮）
+#### 默认：自建 BLE Bridge（IMU 与按钮）
 
 停止原有桥接，断开 Ring Studio 中占用的戒指。安装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 后，在项目根目录运行：
 
 ```bash
-uv run bridge/ble_bridge.py
+npm run ring
 # 可选，限定一枚或两枚戒指的地址
-uv run bridge/ble_bridge.py --addresses AA:BB:CC:DD:EE:01 AA:BB:CC:DD:EE:02
+npm run ring -- --addresses AA:BB:CC:DD:EE:01 AA:BB:CC:DD:EE:02
 ```
 
-桥接默认扫描名称以 `Ringo` 开头的设备，最多连接两枚，断连后重试。可用 `--prefix` 和 `--port` 修改默认值。按 Ctrl+C 结束时会断开戒指。
+该命令通过 Node 启动器调用 `uv run bridge/ble_bridge.py`，并为 Python 开启 UTF-8 模式，兼容中文用户名下的依赖路径；uv 会准备脚本声明的 Python 依赖，不需要相邻的 `ring` 目录。桥接默认扫描名称以 `Ringo` 开头的设备，最多连接两枚，断连后重试。可用 `--prefix` 和 `--port` 修改默认值；自定义端口时，在游戏地址追加 `?ring=ws://127.0.0.1:端口`，采集页仍使用默认端口。按 Ctrl+C 结束时会断开戒指。两种桥接不要同时运行，也不要让 Studio 占用同一枚指环。自由模式圈选仍需摄像头提供位置，指环按钮负责开始和结束圈选。
 
 | 模式 | 单击 | 双击 | 长按 |
 | --- | --- | --- | --- |
@@ -98,17 +98,19 @@ uv run bridge/ble_bridge.py --addresses AA:BB:CC:DD:EE:01 AA:BB:CC:DD:EE:02
 
 自由指挥中，左右手各有一个摄像头光标，3D 双手保留原来的手势动画、不跟随光标位置。光标持续跟随摄像头测得的位置，不需要按住按钮；不叠加 IMU 积分，摄像头关闭或跟丢时也不切换到指环位移。哪只手按住戒指按钮，就记录哪只手的轨迹；移动后立即显示轨迹，不必画完整圈，轨迹终点会自动连回起点形成区域，区域内的乐手实时高亮，松开后确认选中。自由舞台每个声部对应一位乐手，选择按声部生效。左右手可分别划区域，也可一手划选、另一手挥拍。划选的手不会同时触发前指、挥拍或握拳。任一手前指或按 `F` 可让已选声部起奏；没有已选声部时，前指使用同一只手的光标目标。
 
-摄像头关闭时可用鼠标点选或圈选，指环仍可挥拍、起奏和收束。开启摄像头并看到同一只手后，按住该手指环按钮移动、松开确认；按钮不依赖方向或抬掌校准。摄像头持续跟丢会取消当前圈选并提示松开后重试。开放轨迹可以提交区域，但没有面积的直线往返和微小抖动不选中。鼠标点选、鼠标套索仍可用；自由模式不再通过无按钮的 IMU 画圈直接选中目标。按钮功能支持自建 BLE Bridge，也支持此工作区更新后的 Ring Studio 配合 `npm run ring`。
+摄像头关闭时可用鼠标点选或圈选，指环仍可挥拍、起奏和收束。开启摄像头并看到同一只手后，按住该手指环按钮移动、松开确认；按钮不依赖方向或抬掌校准。摄像头持续跟丢会取消当前圈选并提示松开后重试。开放轨迹可以提交区域，但没有面积的直线往返和微小抖动不选中。鼠标点选、鼠标套索仍可用；自由模式不再通过无按钮的 IMU 画圈直接选中目标。按钮功能支持自建 BLE Bridge，也支持此工作区更新后的 Ring Studio 配合 `npm run ring:studio`。
 
-#### 使用 Ring Studio
+#### 兼容方式：使用 Ring Studio
 
 按 Ringo 实验室的原有步骤启动 Ring Studio 并连接戒指，确认本机 TCP `127.0.0.1:17888` 可用。然后运行：
 
 ```bash
-npm run ring
+npm run ring:studio
 ```
 
-两种桥接都支持 IMU 手势。此工作区的 `ring` 已支持 TCP 按钮订阅，更新后需重启 Ring Studio 和 `npm run ring`，再刷新网页。旧版 Studio 不支持按钮时桥接会退回 IMU 订阅；要使用按钮请从此工作区的 `ring` 启动，或使用自建 BLE Bridge。
+两种桥接都支持 IMU 手势。此工作区的 `ring` 已支持 TCP 按钮订阅，更新后需重启 Ring Studio 和 `npm run ring:studio`，再刷新网页。旧版 Studio 不支持按钮时桥接会退回 IMU 订阅；要使用按钮请从此工作区的 `ring` 启动，或使用自建 BLE Bridge。
+
+此方式需要同步 Studio 的按钮转发修改。采用默认 BLE 直连时，无需 Studio 同步包；队友拉取本游戏仓库即可获得桥接代码。
 
 #### 连接后游玩
 
@@ -151,6 +153,8 @@ npm run ring
 
 采集页位于 `/tools/gesture-capture.html`。先指定佩戴者 ID、戒指和动作手。放下戒指静置至少 3 秒，等设备采样与零偏检查通过后开始。设备采样低于 150 Hz、缺帧、帧间隔超过 50 ms 或时钟重置时，可以强制录制。录完后分别显示设备采样和接收质量。设备连续、接收有抖动的记录可用于离线训练。需要重录的文件也会保存，完成勾号只统计通过设备采样检查的完整组。完成进度按佩戴者、动作、动作手、BPM 和佩戴备注区分，可点「重录上一组」保留原条件再录一份。
 
+`npm run test:ble` 会验证 BLE 通知解码、全部按钮事件、设备状态、断连重试，以及经过真实 WebSocket 进入游戏输入模块的链路。测试模拟蓝牙设备，不会抢占正在使用的指环，也不依赖 Studio；需要 Node.js 与 uv。
+
 BLE Bridge 的每条原始 IMU 消息带包序号、包内帧数、帧索引和主机收到通知的时间。兼容字段 `sequence` 由设备时间推算，缺口代表估算的缺帧。导入后，有 IMU 对照的按钮时间会与对应手的 IMU 流共用时间零点。训练样本会把主拍后 220–500 ms 内符合条件的反向峰标成 `return`。
 
 `python tools/train-causal-model.py recordings --out <本地文件>` 默认训练线性 Softmax。可用 `--arch mlp --hidden 16` 训练 tanh MLP，或安装 NumPy 后用 `--arch cnn` 训练双层因果 CNN。CNN 输入为 50 Hz、10 步的六通道序列，时间拉伸、幅值缩放、丢帧和噪声增强只用于各折训练集。三种模型共用按佩戴者或录制组划分的交叉验证。浏览器兼容此前的 v2 线性与 MLP 权重，可将验证通过的 JSON 放在 `public/causal-model.json`。默认使用规则识别。
@@ -158,7 +162,7 @@ BLE Bridge 的每条原始 IMU 消息带包序号、包内帧数、帧索引和�
 ```bash
 python -m pip install numpy
 python tools/train-causal-model.py recordings --arch cnn --out causal-cnn.json
-python -m unittest discover -s tests -p test_ble_bridge.py -v
+npm run test:ble
 ```
 
 面板的右手候选统计按页面累计，可手动清零。它区分方向已识别、数据不足或断帧、信号弱、与校准差异大、方向相近、未校准和回程抑制；与校准差异大还区分方向窗口中是否有超过 30 ms 的间隔。统计只包括检测到的击拍候选，不包含未触发检测器的动作，也不代表游戏判分正确。数据不足不一定由断帧引起；无明显间断也不能证明没有缺帧。
@@ -171,7 +175,7 @@ python -m unittest discover -s tests -p test_ble_bridge.py -v
 
 ```bash
 npm run replay
-npm run ring
+npm run ring:studio
 npm run dev
 ```
 
