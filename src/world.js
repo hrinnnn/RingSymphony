@@ -534,7 +534,13 @@ function bands(g, w, h, stops) {
 export function createWorld(canvas, laneCanvas) {
   paper = scoreMap()
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25))
+  // The ratio is a quality knob (see src/settings.js): higher renders more pixels and looks
+  // sharper, lower is cheaper to fill. Capped at 2x so a 3x phone does not over-render.
+  let qualityCap = 2
+  function applyQuality() {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, qualityCap))
+  }
+  applyQuality()
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1
@@ -1342,5 +1348,12 @@ export function createWorld(canvas, laneCanvas) {
     return best
   }
   const renderStats = () => ({ ...renderer.info?.render, pixelRatio: renderer.getPixelRatio?.() })
-  return { resize, update, emit, note, sectionAt, pose, pick, reset, setLevelHands, syncBeats, screenPositions, showChamber, players, renderStats }
+  // `cap` is an upper bound on the pixel ratio, e.g. 2 (高清), 1.5 (均衡), 1.25 (流畅).
+  function setQuality(cap) {
+    const next = Number(cap)
+    if (!Number.isFinite(next)) return
+    qualityCap = Math.max(1, Math.min(2, next))
+    applyQuality()
+  }
+  return { resize, update, emit, note, sectionAt, pose, pick, reset, setLevelHands, syncBeats, screenPositions, showChamber, players, renderStats, setQuality }
 }

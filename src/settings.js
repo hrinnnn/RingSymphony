@@ -1,6 +1,21 @@
 const KEY = "ringsymphony.latency"
+const QUALITY_KEY = "ringsymphony.quality"
 const LIMIT = 400
 const STEP = 5
+
+// Render quality presets. `cap` is the upper bound on the WebGL pixel ratio, so the
+// scene never renders above 2x (fill rate) but can be traded down on slow GPUs.
+export const QUALITY = {
+  high: { label: "高清", cap: 2 },
+  balanced: { label: "均衡", cap: 1.5 },
+  performance: { label: "流畅", cap: 1.25 },
+}
+export const DEFAULT_QUALITY = "high"
+
+export function pixelRatioFor(quality, dpr = globalThis.window?.devicePixelRatio) {
+  const preset = QUALITY[quality] ?? QUALITY[DEFAULT_QUALITY]
+  return Math.min(dpr || 1, preset.cap)
+}
 
 function load(storage) {
   try {
@@ -11,15 +26,30 @@ function load(storage) {
   }
 }
 
+function loadQuality(storage) {
+  try {
+    const value = storage?.getItem(QUALITY_KEY)
+    return value in QUALITY ? value : DEFAULT_QUALITY
+  } catch {
+    return DEFAULT_QUALITY
+  }
+}
+
 // Settings popover. `latency` is the user's input delay in seconds: a gesture is judged `latency` earlier than it
 // arrived, so a player who is always late (the result screen says "偏晚") raises it, an early one lowers it.
-export function createSettings({ button, panel, storage = globalThis.localStorage }) {
+export function createSettings({ button, panel, storage = globalThis.localStorage, onQuality = () => {} }) {
   let ms = load(storage)
+  let quality = loadQuality(storage)
   let suggestion = null
   let open = false
 
   panel.innerHTML = `
     <div class="panel-head"><h3>设置</h3><button type="button" class="panel-close" data-act="close" aria-label="关闭">×</button></div>
+    <label class="setting-row"><span>画面清晰度</span><b class="quality-value"></b></label>
+    <div class="quality-options" role="group" aria-label="画面清晰度">
+      ${Object.entries(QUALITY).map(([key, preset]) => `<button type="button" data-act="quality" data-value="${key}">${preset.label}</button>`).join("")}
+    </div>
+    <p class="setting-note">画面卡顿就选「流畅」，觉得画面发糊就选「高清」。</p>
     <label class="setting-row" for="latency-slider"><span>判定延迟</span><b class="latency-value"></b></label>
     <div class="latency-controls">
       <button type="button" data-act="down">−</button>
@@ -30,12 +60,20 @@ export function createSettings({ button, panel, storage = globalThis.localStorag
     <p class="setting-suggest" hidden><span></span><button type="button" data-act="apply">采用</button></p>
     <button type="button" data-act="reset">归零</button>`
   const valueEl = panel.querySelector(".latency-value")
+  const qualityEl = panel.querySelector(".quality-value")
+  const qualityButtons = [...panel.querySelectorAll("[data-act='quality']")]
   const slider = panel.querySelector("#latency-slider")
   const suggestEl = panel.querySelector(".setting-suggest")
   const suggestText = suggestEl.querySelector("span")
 
   function render() {
     valueEl.textContent = `${ms > 0 ? "+" : ""}${ms} ms`
+    qualityEl.textContent = QUALITY[quality].label
+    qualityButtons.forEach((option) => {
+      const active = option.dataset.value === quality
+      option.classList.toggle("active", active)
+      option.setAttribute("aria-pressed", String(active))
+    })
     slider.value = String(ms)
     suggestEl.hidden = suggestion === null
     if (suggestion !== null) suggestText.textContent = `上一局平均${suggestion.bias >= 0 ? "偏晚" : "偏早"} ${Math.abs(suggestion.bias)} ms，建议 ${suggestion.target > 0 ? "+" : ""}${suggestion.target} ms`
@@ -43,6 +81,13 @@ export function createSettings({ button, panel, storage = globalThis.localStorag
   function set(value) {
     ms = Math.max(-LIMIT, Math.min(LIMIT, Math.round(value / STEP) * STEP))
     try { storage?.setItem(KEY, String(ms)) } catch { /* storage can be unavailable; the value then lasts for the session */ }
+    render()
+  }
+  function setQuality(name) {
+    if (!(name in QUALITY)) return
+    quality = name
+    try { storage?.setItem(QUALITY_KEY, quality) } catch { /* storage can be unavailable; the value then lasts for the session */ }
+    onQuality(QUALITY[quality].cap)
     render()
   }
   function toggle(next) {
@@ -53,8 +98,10 @@ export function createSettings({ button, panel, storage = globalThis.localStorag
   button.addEventListener("click", () => toggle(!open))
   slider.addEventListener("input", () => set(Number(slider.value)))
   panel.addEventListener("click", (event) => {
-    const act = event.target.closest?.("[data-act]")?.dataset.act
-    if (act === "down") set(ms - STEP)
+    const target = event.target.closest?.("[data-act]")
+    const act = target?.dataset.act
+    if (act === "quality") setQuality(target.dataset.value)
+    else if (act === "down") set(ms - STEP)
     else if (act === "up") set(ms + STEP)
     else if (act === "reset") set(0)
     else if (act === "apply" && suggestion) set(suggestion.target)
@@ -64,9 +111,12 @@ export function createSettings({ button, panel, storage = globalThis.localStorag
     if (open && !panel.contains(event.target) && !button.contains(event.target)) toggle(false)
   })
   render()
+  setQuality(quality)
 
   return {
     get latency() { return ms / 1000 },
+    get quality() { return quality },
+    setQuality,
     close() { toggle(false) },
     // `bias` is the mean signed timing error of the last run in ms, positive = late.
     suggest(bias) {
