@@ -22,6 +22,11 @@ const playEl = document.querySelector("#play")
 const resultEl = document.querySelector("#result")
 const hintEl = document.querySelector("#hint")
 const view = document.querySelector("#view")
+const aimSize = { width: 1, height: 1 }
+function refreshAimSize() {
+  aimSize.width = Math.max(1, view.clientWidth)
+  aimSize.height = Math.max(1, view.clientHeight)
+}
 const levelList = document.querySelector("#level-list")
 const accuracyEl = document.querySelector("#accuracy")
 const countsEl = document.querySelector("#counts")
@@ -136,6 +141,7 @@ function setMode(next) {
   if (conductEl && next !== "playing" && next !== "count-in") conductEl.hidden = true
   if (next !== "playing" && next !== "count-in") delete cueHintEl.dataset.handCue
   document.body.dataset.mode = next
+  refreshAimSize()
   if (next === "home") { statusEl.textContent = "选关"; world.resize() }
 }
 
@@ -429,7 +435,7 @@ function playRingButton({ action, hand }, at) {
 }
 
 const clampAim = (value) => Math.min(1, Math.max(0, value))
-const aimPixels = (hand) => ({ x: freeAims[hand].x * view.clientWidth, y: freeAims[hand].y * view.clientHeight })
+const aimPixels = (hand) => ({ x: freeAims[hand].x * aimSize.width, y: freeAims[hand].y * aimSize.height })
 const matchesLasso = (lasso, event) => lasso && lasso.hand === event.hand && lasso.address === event.address
 const ringEventAt = (event) => performance.now() / 1000 - event.age
 
@@ -1468,7 +1474,7 @@ document.querySelector("#retry").addEventListener("click", () => PIECES.includes
 document.querySelector("#back").addEventListener("click", goHome)
 exitEl.addEventListener("click", goHome)
 
-window.addEventListener("resize", () => { world.resize(); lane.resize() })
+window.addEventListener("resize", () => { refreshAimSize(); world.resize(); lane.resize() })
 setMode("home")
 world.resize()
 lane.resize()

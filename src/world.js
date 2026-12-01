@@ -1,5 +1,6 @@
 import * as THREE from "three"
 import { beatFlight, laneLayout, stageHalfFovTangent } from "./lane.js"
+import { createRenderBatches } from "./render-batches.js"
 
 // All scenery, people, instruments and UI geometry are original procedural assets.
 // Classical hall: black formal wear, one restrained accent per section, gold for the conductor.
@@ -533,7 +534,7 @@ function bands(g, w, h, stops) {
 export function createWorld(canvas, laneCanvas) {
   paper = scoreMap()
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25))
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1
@@ -945,9 +946,12 @@ export function createWorld(canvas, laneCanvas) {
     scoreTexture.needsUpdate = true
   }
   paintScore("指挥谱")
+  let viewport = { width: 1, height: 1 }, projectedPositions = null
   function resize() {
     const rect = canvas.getBoundingClientRect()
     if (!rect.width || !rect.height) return
+    viewport = { width: rect.width, height: rect.height }
+    projectedPositions = null
     renderer.setSize(rect.width, rect.height, false)
     camera.aspect = rect.width / rect.height
     // Keep the full orchestra in portrait layouts too.
@@ -1027,6 +1031,8 @@ export function createWorld(canvas, laneCanvas) {
     for (const marker of targetMarkers) marker.group.visible = false
   }
   const NO_SECTIONS = { selected: new Set(), pending: new Map(), solo: null }
+  const renderBatches = createRenderBatches(scene, camera)
+  scene.matrixWorldAutoUpdate = false
   function update(seconds, playing, sections = NO_SECTIONS) {
     const t = performance.now() / 1000
     const dt = Math.min(0.1, Math.max(0, t - lastFrame)); lastFrame = t
@@ -1251,12 +1257,14 @@ export function createWorld(canvas, laneCanvas) {
         laneRevision = laneCanvas.laneRevision
       }
     }
+    renderBatches.sync()
     renderer.render(scene, camera)
   }
   function screenPositions() {
-    const rect = canvas.getBoundingClientRect()
+    if (projectedPositions) return projectedPositions
+    const rect = viewport
     const pool = chamber.visible ? chamberPlayers : players
-    return pool.map((person) => {
+    return projectedPositions = pool.map((person) => {
       const p = person.position.clone().add(new THREE.Vector3(0, 1.4, 0)).project(camera)
       return { part: person.userData.part, x: (p.x + 1) / 2 * rect.width, y: (1 - p.y) / 2 * rect.height }
     })
@@ -1282,7 +1290,7 @@ export function createWorld(canvas, laneCanvas) {
   function pick(clientX, clientY) {
     const rect = canvas.getBoundingClientRect()
     const mouse = new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1)
-    const ray = new THREE.Raycaster(); ray.setFromCamera(mouse, camera)
+    const ray = new THREE.Raycaster(); ray.layers.enable(1); ray.setFromCamera(mouse, camera)
     const pool = chamber.visible ? chamberPlayers : players
     const hit = ray.intersectObjects(pool, true)[0]
     let node = hit?.object
@@ -1311,6 +1319,7 @@ export function createWorld(canvas, laneCanvas) {
     ;(chamber.visible ? chamberPlayers : players).forEach(mark)
   }
   function showChamber(on) {
+    projectedPositions = null
     chamber.visible = on
     orchestraRisers.visible = !on
     players.forEach((person) => { person.visible = !on })
@@ -1332,5 +1341,6 @@ export function createWorld(canvas, laneCanvas) {
     }
     return best
   }
-  return { resize, update, emit, note, sectionAt, pose, pick, reset, setLevelHands, syncBeats, screenPositions, showChamber, players }
+  const renderStats = () => ({ ...renderer.info?.render, pixelRatio: renderer.getPixelRatio?.() })
+  return { resize, update, emit, note, sectionAt, pose, pick, reset, setLevelHands, syncBeats, screenPositions, showChamber, players, renderStats }
 }

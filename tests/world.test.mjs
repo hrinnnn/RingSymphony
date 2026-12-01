@@ -1,6 +1,7 @@
 // Exercises real scene geometry and raycasts with only the GPU renderer stubbed.
 // This does not replace a browser visual or audio playthrough.
 import * as Three from 'three'
+import { createRenderBatches } from '../src/render-batches.js'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { buildChart, STUDIES } from '../src/chart.js'
@@ -15,11 +16,13 @@ class TestRenderer {
   render(scene, camera) { scene.updateMatrixWorld(true); rendered = { scene, camera } }
 }
 globalThis.__THREE = { ...Three, WebGLRenderer: TestRenderer }
+globalThis.__renderBatches = createRenderBatches
 globalThis.__lane = { laneLayout, beatFlight, stageHalfFovTangent }
 globalThis.window = { devicePixelRatio: 1 }
 globalThis.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: () => noop, set: () => true }) }) }
 const source = (await readFile(new URL('../src/world.js', import.meta.url), 'utf8'))
   .replace('import * as THREE from "three"', 'const THREE = globalThis.__THREE')
+  .replace('import { createRenderBatches } from "./render-batches.js"', 'const createRenderBatches = globalThis.__renderBatches')
   .replace('import { beatFlight, laneLayout, stageHalfFovTangent } from "./lane.js"', 'const { beatFlight, laneLayout, stageHalfFovTangent } = globalThis.__lane')
 const { createWorld } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 let width = 1440, height = 900

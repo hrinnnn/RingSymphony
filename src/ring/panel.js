@@ -129,6 +129,7 @@ export function createRingPanel({ button, panel, input }) {
   function setOpen(next) {
     open = next
     panel.hidden = !open
+    if (open) { render(); renderGestures() }
   }
   button.addEventListener("click", () => setOpen(!open))
   // The panel must never linger over the stage: it closes on any outside click.
@@ -200,6 +201,7 @@ export function createRingPanel({ button, panel, input }) {
     const live = snap.rings.filter((ring) => ring.connected)
     button.dataset.state = !snap.link.open ? "off" : live.length ? "on" : "wait"
     button.textContent = !snap.link.open ? "指环 · 桥接未连接" : live.length ? `指环 · ${live.length} 枚在线` : "指环 · 等待数据"
+    if (!open && !rerecordDialog.open) return
     linkEl.textContent = !snap.link.open
       ? "未连接到桥接服务：请运行 npm run ring"
       : snap.link.source === "ble" ? "BLE 桥接已启动 · 支持戒指按钮"
@@ -277,6 +279,7 @@ export function createRingPanel({ button, panel, input }) {
   }
 
   function renderGestures() {
+    if (!open && !rerecordDialog.open) return
     const { lastByHand: gestures, lastButtonByHand } = input.snapshot()
     lastEl.textContent = ["right", "left"].map((hand) => {
       const gesture = gestures[hand]
