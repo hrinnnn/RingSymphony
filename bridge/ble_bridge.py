@@ -123,6 +123,7 @@ class Bridge:
     def __init__(self):
         self.rings = {}
         self.clients = set()
+        self.reconnect_requested = asyncio.Event()
 
     def status(self):
         return {"type": "status", "rings": [ring.status() for ring in self.rings.values()]}
@@ -132,7 +133,14 @@ class Bridge:
         await connection.send(json.dumps(self.status()))
         self.clients.add(connection)
         try:
-            await connection.wait_closed()
+            async for raw in connection:
+                try:
+                    command = json.loads(raw)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(command, dict) and command.get('cmd') == 'reconnect':
+                    self.reconnect_requested.set()
+                    self.publish({'type': 'bridge', 'source': 'ble', 'reconnecting': True})
         finally:
             self.clients.discard(connection)
 
@@ -193,6 +201,18 @@ async def run(port, prefix, addresses):
         LOG.info("ws://127.0.0.1:%s", port)
         try:
             while True:
+                if bridge.reconnect_requested.is_set():
+                    bridge.reconnect_requested.clear()
+                    for task in tasks.values():
+                        task.cancel()
+                    await asyncio.gather(*tasks.values(), return_exceptions=True)
+                    tasks.clear()
+                    for ring in bridge.rings.values():
+                        ring.connected = False
+                        ring.last_packet = None
+                        ring.frame_sequence = -1
+                    bridge.publish(bridge.status())
+                    LOG.info('Reconnecting rings: restarting BLE scan')
                 tasks = {key: task for key, task in tasks.items() if not task.done()}
                 if len(tasks) < (len(selected) or 2):
                     try:
@@ -211,7 +231,10 @@ async def run(port, prefix, addresses):
                             continue
                         ring = bridge.rings.setdefault(key, RingStream(device.address, name or "Ringo"))
                         tasks[key] = asyncio.create_task(connect_ring(bridge, ring, device))
-                await asyncio.sleep(1)
+                try:
+                    await asyncio.wait_for(bridge.reconnect_requested.wait(), 1)
+                except asyncio.TimeoutError:
+                    pass
         finally:
             for task in tasks.values():
                 task.cancel()

@@ -12,7 +12,7 @@ export function createRingPanel({ button, panel, input }) {
     <div class="panel-head"><h3>指环</h3><button type="button" class="panel-close" data-act="close-panel" aria-label="关闭">×</button></div>
     <p class="ring-link"></p>
     <ul class="ring-list"></ul>
-    <div class="ring-actions"><button type="button" data-act="swap">交换左右</button><span class="ring-bound-note" hidden>左右手由采集页指定</span></div>
+    <div class="ring-actions"><button type="button" data-act="reconnect">重新连接</button><button type="button" data-act="swap">交换左右</button><span class="ring-bound-note" hidden>左右手由采集页指定</span></div>
     <div class="ring-calibration">
       <strong>右手方向识别</strong>
       <div class="ring-mode">
@@ -141,7 +141,8 @@ export function createRingPanel({ button, panel, input }) {
     if (!target) return
     const act = target.dataset.act
     if (act === "close-panel") return setOpen(false)
-    if (act === "swap") { input.swap(); errors.length = 0 }
+    if (act === "reconnect") input.reconnect()
+    else if (act === "swap") { input.swap(); errors.length = 0 }
     else if (act === "auto-calibrate") {
       try {
         if (input.snapshot().automaticCalibration.active) input.stopAutomaticCalibration()
@@ -204,6 +205,7 @@ export function createRingPanel({ button, panel, input }) {
     if (!open && !rerecordDialog.open) return
     linkEl.textContent = !snap.link.open
       ? "未连接到桥接服务：请运行 npm run ring（蓝牙直连）"
+      : snap.link.reconnecting ? "正在重新扫描并连接指环…"
       : snap.link.source === "ble" ? "蓝牙直连已启动 · IMU 与按钮事件已接入"
       : snap.link.studio ? "桥接已连接 Ring Studio" : "桥接已启动，等待 Ring Studio (127.0.0.1:17888)"
     listEl.replaceChildren(...snap.rings.map((ring) => {

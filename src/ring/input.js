@@ -82,7 +82,7 @@ export function createRingInput({
   // happens on the vertical pair. `disagreements` counts every contradiction, including the ones
   // the ring won, which is what the exported log is built from.
   const cameraStats = { fills: 0, overrides: 0, disagreements: 0 }
-  const link = { open: false, studio: false }
+  const link = { open: false, studio: false, reconnecting: false }
   const errors = []
   const direction = createDirectionCalibration()
   // Which right-hand classifier is live. Read once at startup; changing it resets the per-ring
@@ -668,26 +668,33 @@ export function createRingInput({
       allocate()
     } else if (message.type === "bridge") {
       link.studio = message.source !== "ble" && Boolean(message.tcp)
+      link.reconnecting = Boolean(message.reconnecting)
       if (message.source === "ble") link.source = "ble"
       else delete link.source
     }
   }
 
   function connect() {
-    if (closed || !WebSocketImpl) return
+    if (closed || !WebSocketImpl || socket) return
+    clearTimeout(timer)
     try {
       socket = new WebSocketImpl(url)
     } catch {
       timer = setTimeout(connect, 1500)
       return
     }
-    socket.onopen = () => { link.open = true }
+    const currentSocket = socket
+    socket.onopen = () => { if (socket === currentSocket) link.open = true }
     socket.onmessage = (event) => {
+      if (socket !== currentSocket) return
       const lines = String(event.data).split("\n")
       for (const line of lines) {
         if (!line) continue
         try {
-          feed(JSON.parse(line))
+          const message = JSON.parse(line)
+          feed(message)
+          const ring = rings.get(message.address)
+          if (message.type === "imu" && ring && present(ring)) link.reconnecting = false
         } catch (error) {
           errors.push(String(error))
           if (errors.length > 5) errors.shift()
@@ -695,16 +702,32 @@ export function createRingInput({
       }
     }
     socket.onclose = () => {
-      link.open = false
-      link.studio = false
-      delete link.source
-      for (const ring of rings.values()) {
-        ring.connected = false
-        assign(ring, null)
-      }
+      if (socket !== currentSocket) return
+      socket = null
+      resetLink()
       if (!closed) timer = setTimeout(connect, 1500)
     }
-    socket.onerror = () => socket.close()
+    socket.onerror = () => currentSocket.close()
+  }
+
+  function resetLink() {
+    link.open = link.studio = link.reconnecting = false
+    delete link.source
+    for (const ring of rings.values()) {
+      ring.connected = false
+      assign(ring, null)
+    }
+  }
+
+  function detachSocket() {
+    const previous = socket
+    socket = null
+    if (previous) {
+      previous.onopen = previous.onmessage = previous.onclose = null
+      previous.onerror = () => {}
+      previous.close()
+    }
+    resetLink()
   }
 
   function setRole(address, hand) {
@@ -727,10 +750,23 @@ export function createRingInput({
   return {
     setCausalModel(model) { classifier = createCausalClassifier(model) },
     connect,
+    reconnect() {
+      closed = false
+      clearTimeout(timer)
+      if (socket?.readyState === 1 && link.source === "ble") {
+        try {
+          socket.send(JSON.stringify({ cmd: "reconnect" }))
+          link.reconnecting = true
+          return
+        } catch { /* A closing socket is replaced below. */ }
+      }
+      detachSocket()
+      connect()
+    },
     close() {
       closed = true
       clearTimeout(timer)
-      socket?.close()
+      detachSocket()
     },
     feed,
     setRole,

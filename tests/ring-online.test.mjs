@@ -19,6 +19,43 @@ const up = [0, 0, 1]
 const rest = [0, 0, 9.81]
 const bias = [0.4, -0.6, 0.3]
 const button = { type: "button", address: "L", seq: 9, timestamp: 2.02, event: 2, action: "click", label: "单击" }
+{
+  const sockets = []
+  class Socket {
+    constructor() { this.readyState = 0; this.sent = []; sockets.push(this) }
+    send(data) { if (this.failSend) throw new Error('socket closing'); this.sent.push(JSON.parse(data)) }
+    close() { this.readyState = 3; this.closed = true; this.onclose?.() }
+    open() { this.readyState = 1; this.onopen() }
+    receive(message) { this.onmessage({ data: JSON.stringify(message) }) }
+  }
+  const input = createRingInput({ WebSocketImpl: Socket, storage: null, boundHands: { right: 'R' } })
+  input.connect(); input.connect()
+  assert.equal(sockets.length, 1, 'duplicate connect calls cannot open parallel sockets')
+  const lateClose = sockets[0].onclose
+  input.reconnect()
+  assert.equal(sockets.length, 2, 'manual reconnect replaces a pending bridge connection immediately')
+  assert.ok(sockets[0].closed)
+  sockets[1].open()
+  lateClose()
+  assert.equal(input.snapshot().link.open, true, 'a late close from an old socket cannot reset the replacement')
+  sockets[1].receive({ type: 'bridge', source: 'ble' })
+  input.reconnect()
+  assert.deepEqual(sockets[1].sent, [{ cmd: 'reconnect' }], 'an open BLE bridge receives an actual device reconnect request')
+  assert.equal(sockets.length, 2)
+  assert.equal(input.snapshot().link.reconnecting, true)
+  sockets[1].receive({ type: 'status', rings: [{ address: 'R', connected: true }] })
+  sockets[1].receive({ type: 'imu', address: 'R', timestamp: 1, sequence: 0, acc: rest, gyr: [0, 0, 0] })
+  assert.equal(input.snapshot().link.reconnecting, false, 'fresh device data clears the reconnecting state')
+  assert.equal(input.live('right'), true)
+  sockets[1].failSend = true
+  input.reconnect()
+  assert.equal(sockets.length, 3, 'a failed reconnect command falls back to replacing the socket')
+  assert.ok(sockets[1].closed)
+  input.close()
+  input.reconnect()
+  assert.equal(sockets.length, 4, 'manual reconnect can reopen a closed input')
+  input.close()
+}
 function motionReplay(rotate) {
   let now = 10
   let held = false
@@ -178,7 +215,7 @@ for (const rotate of [([x, y, z]) => [z, x, y], ([x, y, z]) => [x, -y, -z], ([x,
   input.feed({ type: "bridge", tcp: true, source: "ble" })
   assert.equal(input.snapshot().link.studio, false, "legacy BLE announcements must not imply a Studio connection")
   input.feed({ type: "bridge", tcp: true })
-  assert.deepEqual(input.snapshot().link, { open: false, studio: true })
+  assert.deepEqual(input.snapshot().link, { open: false, studio: true, reconnecting: false })
 }
 
 const gyro = createGyroBias()

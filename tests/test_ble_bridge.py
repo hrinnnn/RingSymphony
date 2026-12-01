@@ -90,6 +90,44 @@ class DecodeTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_manual_reconnect_cancels_connection_and_scans_again(self):
+        device = types.SimpleNamespace(address='A', name='Ringo A')
+        attempts, stopped = [], []
+        reconnected = asyncio.Event()
+
+        class Scanner:
+            @staticmethod
+            async def discover(**_):
+                return {'A': (device, types.SimpleNamespace(local_name=device.name))}
+
+        async def connection(bridge, ring, _):
+            attempts.append(ring.address)
+            if len(attempts) == 1:
+                ring.connected = True
+                ring.last_packet = (10, 1000)
+                ring.frame_sequence = 20
+                bridge.reconnect_requested.set()
+            else:
+                self.assertEqual(stopped, ['A'], 'the old connection must stop before reconnecting')
+                self.assertIsNone(ring.last_packet)
+                self.assertEqual(ring.frame_sequence, -1)
+                reconnected.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.append(ring.address)
+
+        with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
+                patch('bridge.ble_bridge.connect_ring', connection):
+            task = asyncio.create_task(run(0, 'Ringo', []))
+            try:
+                await asyncio.wait_for(reconnected.wait(), 4)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(attempts, ['A', 'A'])
+        self.assertEqual(stopped, ['A', 'A'])
+
     async def test_scanner_retries_the_same_device_with_a_two_ring_limit(self):
         devices = [types.SimpleNamespace(address=address, name=f"Ringo {address}") for address in "ABC"]
         attempts = []
@@ -152,6 +190,12 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                     bridge.publish(bridge.status())
                     self.assertFalse((await read())["rings"][0]["connected"])
                     ring.connected = True
+                    await client.send('invalid json')
+                    await client.send(json.dumps({'cmd': 'unknown'}))
+                    await client.send(json.dumps({'cmd': 'reconnect'}))
+                    self.assertEqual(await read(), {'type': 'bridge', 'source': 'ble', 'reconnecting': True})
+                    self.assertTrue(bridge.reconnect_requested.is_set())
+                    bridge.reconnect_requested.clear()
             with self.assertRaises(InvalidStatus):
                 async with connect(url, origin="https://other.example"):
                     self.fail("a remote origin reached the bridge")
