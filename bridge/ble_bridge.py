@@ -24,6 +24,7 @@ HEADER = struct.Struct("<BBHBI")
 SIX_AXES = struct.Struct("<6h")
 ACC_SCALE = 9.80665 / 2048
 GYR_SCALE = math.pi / 180 / 16.4
+DEFAULT_ADDRESSES = ("F3:9A:8D:93:6C:CC", "EC:82:B5:45:3E:1A")
 BUTTONS = (
     ("down", "按下"), ("up", "松开"), ("click", "单击"),
     ("long", "长按"), ("double", "双击"),
@@ -196,6 +197,8 @@ async def run(port, prefix, addresses):
 
     bridge = Bridge()
     selected = {address.casefold(): address for address in addresses}
+    if selected:
+        LOG.info('Allowed rings: %s', ', '.join(selected.values()))
     tasks = {}
     async with serve(bridge.handle, "127.0.0.1", port, origins=[None, LOCAL_ORIGIN]):
         LOG.info("ws://127.0.0.1:%s", port)
@@ -245,7 +248,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--prefix", default="Ringo")
-    parser.add_argument("--addresses", nargs="+", default=[], metavar="ADDRESS")
+    parser.add_argument("--addresses", nargs="+", default=DEFAULT_ADDRESSES, metavar="ADDRESS",
+                        help="allowed device addresses (default: " + ", ".join(DEFAULT_ADDRESSES) + ")")
     args = parser.parse_args()
     addresses = [address.strip() for entry in args.addresses for address in entry.split(",") if address.strip()]
     if len(set(address.casefold() for address in addresses)) > 2:

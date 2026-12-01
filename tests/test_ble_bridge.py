@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import patch
 
 from bridge.ble_bridge import (
-    ACC_SCALE, BUTTONS, GYR_SCALE, IMU_START, IMU_STOP, LOCAL_ORIGIN, NORMAL_NOTIFICATIONS,
-    RX, SERVICE, TX, Bridge, RingStream, connect_ring, decode_notification, run,
+    ACC_SCALE, BUTTONS, DEFAULT_ADDRESSES, GYR_SCALE, IMU_START, IMU_STOP, LOCAL_ORIGIN, NORMAL_NOTIFICATIONS,
+    RX, SERVICE, TX, Bridge, RingStream, connect_ring, decode_notification, main, run,
 )
 
 from websockets.asyncio.client import connect
@@ -28,6 +28,14 @@ RAW = header(0x21, 2, 65535, 2, 1010) + struct.pack(
 
 
 class DecodeTests(unittest.TestCase):
+    def test_default_cli_limits_connections_to_the_requested_rings(self):
+        received = []
+        async def capture_run(port, prefix, addresses):
+            received.extend(addresses)
+        with patch('sys.argv', ['ble_bridge.py']), patch('bridge.ble_bridge.run', capture_run):
+            main()
+        self.assertEqual(received, ['F3:9A:8D:93:6C:CC', 'EC:82:B5:45:3E:1A'])
+
     def test_commands_and_raw(self):
         self.assertEqual(NORMAL_NOTIFICATIONS.hex(), "2c0000")
         self.assertEqual(IMU_START.hex(), "2100c800c800d007100a0000")
@@ -90,6 +98,30 @@ class DecodeTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_address_allowlist_ignores_other_rings_and_matching_names(self):
+        devices = [types.SimpleNamespace(address=address, name='Ringo6CCC') for address in
+                   ['00:00:00:00:6C:CC', DEFAULT_ADDRESSES[0].lower(), '00:00:00:00:3E:1A', DEFAULT_ADDRESSES[1]]]
+        attempts = []
+        connected = asyncio.Event()
+        class Scanner:
+            @staticmethod
+            async def discover(**_):
+                return {d.address: (d, types.SimpleNamespace(local_name=d.name)) for d in devices}
+        async def connection(_bridge, ring, _device):
+            attempts.append(ring.address.upper())
+            if len(attempts) == 2:
+                connected.set()
+            await asyncio.Future()
+        with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
+                patch('bridge.ble_bridge.connect_ring', connection):
+            task = asyncio.create_task(run(0, 'Ringo', DEFAULT_ADDRESSES))
+            try:
+                await asyncio.wait_for(connected.wait(), 4)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(attempts, list(DEFAULT_ADDRESSES), 'matching names and suffixes must not bypass full-address filtering')
+
     async def test_manual_reconnect_cancels_connection_and_scans_again(self):
         device = types.SimpleNamespace(address='A', name='Ringo A')
         attempts, stopped = [], []
