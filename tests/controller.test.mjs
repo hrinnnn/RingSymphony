@@ -6,6 +6,7 @@ import { createConductor, FREE_BARS, FREE_BPM, FREE_METER, FREE_SCORE } from '..
 import { buildPieceChart, PIECES } from '../src/repertoire.js'
 import { PART_INFO, PARTS } from '../src/mixer.js'
 import { createGestureLog } from '../src/ring/gesture-log.js'
+import { createRingInput } from '../src/ring/input.js'
 import { GOOD } from '../src/judge.js'
 import { hasLassoArea, lassoParts, pathLength } from '../src/lasso.js'
 import { LOOP_BARS } from '../src/score.js'
@@ -25,6 +26,8 @@ let palmCalibrationActive = false
 let panelOpened = false
 const ringLive = new Set()
 const trackedHands = {}
+let cameraEnabled = false
+let cameraVideo = null
 const ringErrors = []
 const poses = []
 let screenPositions = []
@@ -65,11 +68,11 @@ globalThis.__controller = {
   setTempo: (bpm, age) => { audio.tempo = bpm; audio.strokeAge = age },
   partLevels: () => ({}), transportBeats: () => 0,
   transportSeconds: () => audio.now, songSeconds: () => audio.now, buildChart, STUDIES, GOOD: .4, PERFECT: .15, createWorld: () => world, createLane: () => lane, createSettings: () => settings, startPiece: async chart => { audio.now = 0; return chart }, buildPieceChart, PIECES,
-  startRing: ({ onGesture, onMotion, onPreview, cueDue, cutoffDue: confirmCutoff }) => { ringGesture = onGesture; ringMotion = onMotion; ringPreview = onPreview; ringCueDue = cueDue; cutoffDue = confirmCutoff; return { reportError: error => ringErrors.push(error), clearTiming() {}, openPanel() { panelOpened = true }, input: { live: hand => ringLive.has(hand), snapshot: () => ({ direction: { ready: calibrationReady }, palmCalibration: { ready: palmCalibrationReady, active: palmCalibrationActive } }) } } },
+  startRing: ({ onGesture, onMotion, onPreview, cueDue, cutoffDue: confirmCutoff }) => { assert.equal(onMotion, undefined, 'the game must not subscribe to integrated IMU cursor movement'); ringGesture = onGesture; ringMotion = () => {}; ringPreview = onPreview; ringCueDue = cueDue; cutoffDue = confirmCutoff; return { reportError: error => ringErrors.push(error), clearTiming() {}, openPanel() { panelOpened = true }, input: { live: hand => ringLive.has(hand), snapshot: () => ({ direction: { ready: calibrationReady }, palmCalibration: { ready: palmCalibrationReady, active: palmCalibrationActive } }) } } },
   createMixerHud: () => ({ update() {} }), hasLassoArea, lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
   // The camera is optional and the controller must work with it absent, which is what these
   // inert stubs represent: a tracker that never has a verdict is the no-camera path.
-  createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, video: null }),
+  createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, get video() { return cameraVideo }, get enabled() { return cameraEnabled } }),
   createCameraLog: () => ({ record() {}, entries: () => [], clear() {}, toJSON: () => '{}' }),
   createCameraPanel: () => ({ render() {}, offerIfUnasked() {}, resume: async () => {} }),
   createGestureLog,
@@ -474,8 +477,7 @@ ringLive.add('left')
 trackedHands.right = { x: 0.8, y: 0.5 }
 screenPositions = [{ part: 'flute', x: 240, y: 400 }]
 tick(0)
-assert.equal(cursor.hidden, false, 'an online left ring has its own fallback cursor')
-assert.equal(cursor.style.left, '600px', 'right tracking does not position the left cursor')
+assert.equal(cursor.hidden, true, 'a ring without its same-hand camera position has no fallback cursor')
 assert.equal(rightCursor.hidden, false)
 assert.ok(Math.abs(parseFloat(rightCursor.style.left) - 240) < 1e-9, 'right cursor follows its own mirrored hand')
 assert.ok(world.visual.selected.has('flute'), 'hover highlights the nearby section')
@@ -548,42 +550,28 @@ delete trackedHands.right
 screenPositions = []
 await freeButton.handlers.click()
 tick(0)
-assert.equal(cursor.hidden, false, 'an online ring shows its cursor without holding a button')
+assert.equal(cursor.hidden, true, 'an online ring alone cannot create an inertial cursor')
 ringButton('down', 'left')
 tick(0)
-assert.equal(cursor.style.left, '600px')
-assert.equal(cursor.style.top, '400px')
-const moveRing = (wYaw, vUp = 0, hand = 'left') =>
-  ringMotion({ hand, dt: 0.02, wYaw, vUp, speed: Math.abs(wYaw) })
-moveRing(0.07, 0.02)
-moveRing(12, 12, 'right')
-tick(0)
-assert.equal(cursor.style.left, '600px')
-assert.equal(cursor.style.top, '400px')
-moveRing(10)
-moveRing(0, 2)
-tick(0)
-assert.ok(Math.abs(parseFloat(cursor.style.left) - 444) < 1e-9)
-assert.ok(Math.abs(parseFloat(cursor.style.top) - 342.4) < 1e-9)
-for (let i = 0; i < 8; i++) moveRing(20, -20)
-tick(0)
-assert.equal(cursor.style.left, '0px')
-assert.equal(cursor.style.top, '800px')
+assert.equal(cursor.dataset.drawing, undefined, 'pressing without camera tracking cannot start an invisible lasso')
+assert.match(node('#toast').textContent, /开启定位/)
+assert.match(node('#cue-hint').textContent, /开启摄像头/)
 ringButton('up', 'left')
-moveRing(-20, 20)
-tick(0)
-assert.ok(parseFloat(cursor.style.left) > 0, 'the cursor keeps following ring movement after button up')
-assert.equal(lasso.attrs.d, '')
+cameraEnabled = true
+cameraTo(600, 400)
+assert.equal(cursor.hidden, false, 'camera movement shows a cursor without holding the ring button')
 ringButton('down', 'left')
-moveRing(-20, 20)
+cameraTo(800, 500)
 tick(0)
-assert.match(lasso.attrs.d, /^M/)
+assert.match(lasso.attrs.d, /^M.* L/, 'holding the ring button records and displays camera movement')
+assert.match(node('#cue-hint').textContent, /左手圈选中.*松开按钮确认/)
 ringLive.clear()
 tick(0)
-assert.equal(cursor.hidden, true, 'a disconnected ring drops its cursor')
+assert.equal(cursor.hidden, false, 'ring disconnection does not remove a tracked camera cursor')
 assert.equal(lasso.attrs.d, '', 'a lost button release cannot leave a trail')
 ringLive.add('right')
 ringLive.add('left')
+cameraTo(600, 400, 'right')
 ringButton('down', 'right')
 ringButton('down', 'left')
 ringButton('up', 'right')
@@ -591,6 +579,9 @@ assert.equal(cursor.dataset.drawing, 'true', 'left and right can hold independen
 assert.equal(rightCursor.dataset.drawing, undefined, 'right release ends only the right drag')
 ringButton('up', 'left')
 assert.equal(cursor.dataset.drawing, undefined)
+delete trackedHands.left
+delete trackedHands.right
+cameraEnabled = false
 ringLive.clear()
 screenPositions = [{ part: 'flute', x: 70, y: 50 }, { part: 'violin', x: 40, y: 50 }]
 node('#view').handlers.pointerdown({ clientX: 0, clientY: 0, offsetX: 0, pointerId: 7 })
@@ -600,7 +591,7 @@ for (const [clientX, clientY] of [[100, 0], [100, 100], [0, 100], [0, 0]]) {
 node('#view').handlers.pointerup({ clientX: 0, clientY: 0, pointerId: 7 })
 tick(0)
 assert.match(node('#cue-hint').textContent, /已选.*长笛.*小提琴|已选.*小提琴.*长笛/)
-console.log('Free hand cursor: camera EMA and hover, multi-section lasso, tap, and clamped gyro clutch pass')
+console.log('Free hand cursor: camera-only positioning, ring-button regions, live trail, tap, missing camera and disconnect pass')
 
 // Both camera hands remain independent even while both ring buttons are held.
 node('#exit').handlers.click()
@@ -684,6 +675,91 @@ delete trackedHands.right
 ringLive.clear()
 console.log('Free dual hands: same-hand regions, live previews, independent releases, right strike and tracking loss pass')
 
+// Feed the actual bridge button format through the real input parser, then draw
+// using camera positions. Calibration must not swallow down/up or a late click.
+await freeButton.handlers.click()
+ringLive.add('right')
+cameraEnabled = true
+screenPositions = [{ part: 'flute', x: 550, y: 350 }]
+cameraTo(450, 250, 'right')
+const wireInput = createRingInput({ now: () => performance.now() / 1000, WebSocketImpl: null,
+  boundHands: { right: 'camera-button-ring' }, onEvent: event => ringGesture(event) })
+wireInput.feed({ type: 'status', rings: [{ address: 'camera-button-ring', connected: true }] })
+wireInput.feed({ type: 'imu', address: 'camera-button-ring', timestamp: 10, sequence: 0,
+  acc: [0, 0, 9.81], gyr: [0, 0, 0] })
+const wireButton = event => wireInput.feed({ type: 'button', address: 'camera-button-ring',
+  timestamp: 10 + event * 0.01, seq: event, event,
+  action: ['down', 'up', 'click'][event], label: ['按下', '松开', '单击'][event] })
+palmCalibrationActive = true
+wireButton(0)
+assert.equal(rightCursor.dataset.drawing, 'true', 'a raw bridge down reaches lasso control even during palm calibration')
+for (const [x, y] of [[650, 250], [650, 450], [450, 450], [450, 250]]) cameraTo(x, y, 'right')
+assert.match(rightLasso.attrs.d, /^M.* L/, 'raw button events draw the same camera cursor seen on screen')
+wireButton(1)
+wireButton(2)
+tick(0)
+assert.equal(rightCursor.dataset.drawing, undefined)
+assert.equal(rightLasso.attrs.d, '')
+assert.match(node('#cue-hint').textContent, /已选.*长笛/, 'raw up commits the region and the following click does not undo it')
+palmCalibrationActive = false
+node('#exit').handlers.click()
+delete trackedHands.right
+cameraEnabled = false
+ringLive.clear()
+console.log('Free camera lasso: bridge down, camera trail, calibration independence, up commit and late click pass')
+
+// Equal distances in camera pixels stay equal on the stage, and absolute positions return.
+await freeButton.handlers.click()
+cameraVideo = { videoWidth: 640, videoHeight: 480 }
+cameraTo(600, 400, 'right')
+cameraTo(900, 400, 'right') // 160 camera pixels horizontally
+const cameraRadiusX = Math.abs(parseFloat(rightCursor.style.left) - 600)
+cameraTo(600, 400, 'right')
+cameraTo(600, 400 + 160 / 480 * 800, 'right')
+const cameraRadiusY = Math.abs(parseFloat(rightCursor.style.top) - 400)
+assert.ok(Math.abs(cameraRadiusX - cameraRadiusY) < 4, 'camera circles are not stretched by the stage aspect ratio')
+cameraTo(600, 400, 'right')
+assert.ok(Math.abs(parseFloat(rightCursor.style.left) - 600) < 3 && Math.abs(parseFloat(rightCursor.style.top) - 400) < 3, 'returning the camera hand returns its cursor')
+cameraTo(1100, 400, 'right')
+assert.ok(parseFloat(rightCursor.style.left) > 1040, 'the camera cursor can reach the right side instead of staying inside a narrow strip')
+node('#exit').handlers.click()
+cameraVideo = null
+delete trackedHands.right
+await freeButton.handlers.click()
+ringLive.add('right')
+cameraEnabled = true
+tick(0)
+assert.equal(rightCursor.hidden, true, 'camera mode never falls back to inertial movement while a hand is missing')
+ringMotion({ hand: 'right', dt: 0.02, wYaw: 10, vUp: 2 }); tick(0)
+assert.equal(rightCursor.hidden, true)
+ringButton('down', 'right'); tick(0)
+assert.equal(rightCursor.dataset.drawing, undefined, 'missing camera position cannot start an inertial lasso')
+trackedHands.right = { x: 0.5, y: 0.5, t: 900, tracking: 'tracking' }
+tick(0)
+ringButton('down', 'right')
+const trackedX = rightCursor.style.left
+trackedHands.right.tracking = 'holding'
+tick(0)
+assert.equal(rightCursor.hidden, false, 'a short camera dropout never hides the cursor')
+assert.equal(rightCursor.style.left, trackedX)
+assert.equal(rightCursor.dataset.drawing, 'true')
+trackedHands.right.tracking = 'lost'
+tick(0)
+assert.equal(rightCursor.hidden, false, 'confirmed loss leaves a visible parked cursor')
+assert.equal(rightCursor.dataset.stale, 'true')
+assert.equal(rightCursor.dataset.drawing, undefined, 'a parked cursor cannot keep selecting')
+ringButton('up', 'right'); tick(0)
+ringButton('down', 'right')
+assert.equal(rightCursor.dataset.drawing, undefined, 'a stale marker cannot start a new selection')
+trackedHands.right = { x: 0.45, y: 0.5, t: 901, tracking: 'tracking' }
+tick(0)
+assert.equal(rightCursor.hidden, false)
+assert.equal(rightCursor.dataset.stale, undefined, 'valid tracking restores the same cursor')
+delete trackedHands.right
+cameraEnabled = false
+node('#exit').handlers.click()
+ringLive.clear()
+
 assert.equal(hasLassoArea([{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100},{x:0,y:0}]), true)
 assert.equal(hasLassoArea([{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100}]), true)
 assert.equal(hasLassoArea([{x:0,y:0},{x:100,y:0},{x:200,y:0},{x:0,y:0}]), false)
@@ -696,8 +772,11 @@ ringLive.add('right')
 trackedHands.right = { x: 0.5, y: 0.5, t: 1 }
 tick(0)
 const rightBeforeMotion = parseFloat(rightCursor.style.left)
+const posesBeforeMotion = poses.length
 ringMotion({ hand: 'right', dt: 0.02, wYaw: 1, vUp: 0, speed: 1 })
 tick(0)
+assert.equal(poses.length, posesBeforeMotion, 'cursor motion does not trigger a 3D hand gesture')
+assert.equal(world.visual.handAims, undefined, 'cursor coordinates do not override the 3D hand animation')
 assert.equal(parseFloat(rightCursor.style.left), rightBeforeMotion, 'camera position remains steady despite IMU movement')
 const betweenFrames = rightCursor.style.left
 tick(0)
@@ -708,24 +787,27 @@ assert.equal(parseFloat(rightCursor.style.left), rightBeforeMotion, 'a new camer
 trackedHands.right = { x: 0.5005, y: 0.5005, t: 3 }
 tick(0)
 assert.equal(parseFloat(rightCursor.style.left), rightBeforeMotion, 'subpixel camera noise does not jiggle the cursor')
+trackedHands.right = { x: 0.4, y: 0.5, t: 4 }
+tick(0)
+assert.ok(parseFloat(rightCursor.style.left) > rightBeforeMotion + 80, 'deliberate camera movement responds within the first frame')
 delete trackedHands.right
 tick(0)
-const stationaryX = rightCursor.style.left, stationaryY = rightCursor.style.top
-for (let i = 0; i < 1000; i++) ringMotion({ hand: 'right', dt: 0.005, wYaw: 0.1, vUp: 0.06, speed: 0.1 })
-tick(0)
-assert.equal(rightCursor.style.left, stationaryX, 'small residual gyro noise must not drift the ring cursor')
-assert.equal(rightCursor.style.top, stationaryY, 'small residual vertical velocity must not drift the ring cursor')
+assert.equal(rightCursor.hidden, true, 'missing camera tracking cannot leave an inertial cursor at a screen edge')
 ringButton('down', 'right')
-const rightStart = parseFloat(rightCursor.style.left)
+assert.equal(rightCursor.dataset.drawing, undefined, 'a missing hand cannot begin a lasso')
 const leftFixed = cursor.style.left
-ringMotion({ hand: 'right', dt: 0.02, wYaw: 1, vUp: 0, speed: 1 })
+trackedHands.right = { x: 0.1, y: 0.1, t: 10 }
 tick(0)
-assert.ok(parseFloat(rightCursor.style.left) < rightStart)
+assert.equal(rightCursor.dataset.drawing, undefined, 'camera recovery does not silently start a previously rejected drag')
 ringButton('up', 'right')
-const rightReleased = parseFloat(rightCursor.style.left)
-ringMotion({ hand: 'right', dt: 0.02, wYaw: 1, vUp: 0, speed: 1 })
-tick(0)
-assert.ok(parseFloat(rightCursor.style.left) < rightReleased, 'release only stops region recording')
+ringButton('down', 'right')
+for (const [x, y] of [[1100, 0], [1100, 800], [800, 800], [800, 0]]) cameraTo(x, y, 'right')
+assert.match(rightLasso.attrs.d, /^M.* L/, 'button selection still records camera positions at screen edges')
+ringButton('up', 'right')
+assert.equal(rightLasso.attrs.d, '', 'release confirms selection and clears the visible trail')
+cameraTo(600, 400, 'right')
+assert.ok(Math.abs(parseFloat(rightCursor.style.top) - 400) < 3, 'a camera cursor returns from the top edge without accumulated off-screen displacement')
+assert.ok(Math.abs(parseFloat(rightCursor.style.left) - 600) < 3)
 assert.equal(cursor.style.left, leftFixed, 'right movement does not move the left cursor')
 node('#exit').handlers.click()
 delete trackedHands.right

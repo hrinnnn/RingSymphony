@@ -10,6 +10,8 @@
 import { cameraDirection } from "./direction.js"
 import { createFrameBudget } from "./frame-budget.js"
 import { createWorkerLandmarker } from "./worker-client.js"
+import { createCameraPointer } from "./pointer.js"
+import { createPointerPresence } from "./pointer-presence.js"
 
 // MediaPipe landmark indices. The wrist and the base of the middle finger straddle the palm, so
 // their midpoint tracks the hand as a whole rather than a finger that happens to be extended.
@@ -58,10 +60,13 @@ export function createCameraTracker({
   wasmPath = "/mediapipe",
   getUserMedia = (constraints) => navigator.mediaDevices.getUserMedia(constraints),
   loadVision = () => import("@mediapipe/tasks-vision"),
+  storage = globalThis.localStorage,
   createWorker = typeof Worker === "function" && typeof createImageBitmap === "function" && typeof OffscreenCanvas === "function"
     ? createWorkerLandmarker : null,
 } = {}) {
   const buffers = { left: [], right: [] }
+  const pointer = createCameraPointer(storage)
+  const pointerPresence = createPointerPresence()
   const listeners = new Set()
   const state = { state: "off", fps: 0, hands: { left: false, right: false }, mismatch: false, error: null, boxes: [], execution: null }
 
@@ -93,6 +98,8 @@ export function createCameraTracker({
   // Every failure path ends here: the buffers empty, so cameraDirection declines on frame count
   // and the ring decides, exactly as it would with no camera at all.
   function forget() {
+    pointer.reset()
+    pointerPresence.reset()
     buffers.left = []
     buffers.right = []
     state.hands.left = false
@@ -109,6 +116,7 @@ export function createCameraTracker({
     const seen = { left: null, right: null }
     const hands = result?.handedness ?? []
     const boxes = []
+    const candidates = {}
     for (let i = 0; i < hands.length; i += 1) {
       const label = hands[i][0]?.categoryName
       const role = handedToRole(label)
@@ -117,6 +125,7 @@ export function createCameraTracker({
       const wrist = points[WRIST]
       const middle = points[MIDDLE_MCP]
       if (!wrist || !middle) continue
+      if (![wrist.x, wrist.y, middle.x, middle.y].every(Number.isFinite)) continue
       const x = (wrist.x + middle.x) / 2
       const y = (wrist.y + middle.y) / 2
       // MediaPipe extrapolates landmarks beyond the image rather than clamping them, so a hand
@@ -133,11 +142,24 @@ export function createCameraTracker({
         y0: Math.min(...ys), y1: Math.max(...ys),
         inFrame,
       })
-      // Last writer wins when MediaPipe reports the same label twice, which it does when it
-      // flickers. The overlay shows both boxes, so the player can see it happening.
-      seen[role] = { x, y }
-      buffers[role].push({ t, x, y, inFrame, w: [wrist.x, wrist.y], m: [middle.x, middle.y] })
+      // A duplicate label must contribute only one sample per frame. Prefer the
+      // in-frame, higher-confidence hand instead of whichever detection comes last.
+      const confidence = hands[i][0]?.score ?? 0
+      const previous = candidates[role]
+      if (!previous || (inFrame && !previous.inFrame) || (inFrame === previous.inFrame && confidence > previous.confidence)) {
+        candidates[role] = { t, x, y, inFrame, confidence, w: [wrist.x, wrist.y], m: [middle.x, middle.y] }
+      }
     }
+    const pointerFrames = {}
+    for (const role of ["left", "right"]) {
+      const candidate = candidates[role]
+      if (!candidate) continue
+      const { confidence, ...frame } = candidate
+      seen[role] = { x: frame.x, y: frame.y }
+      buffers[role].push(frame)
+      if (frame.inFrame) pointerFrames[role] = { x: frame.x, y: frame.y, t: frame.t }
+    }
+    pointerPresence.observe(pointerFrames, now())
     // Only the newest frame is kept: the overlay draws live and never replays.
     state.boxes = boxes
 
@@ -202,6 +224,17 @@ export function createCameraTracker({
 
   return {
     get enabled() { return running || state.state === "starting" },
+    get pointerGain() { return pointer.gain },
+    setPointerGain: value => pointer.setGain(value),
+    recenterPointers() {
+      return pointer.recenter(Object.fromEntries(['left', 'right'].map(hand => {
+        const frame = pointerPresence.read(hand, now())
+        return [hand, frame?.tracking === 'tracking' ? frame : null]
+      })))
+    },
+    pointer(role) {
+      return pointer.sample(role, pointerPresence.read(role, now()))
+    },
     get video() { return video },
     status: () => ({ ...state, hands: { ...state.hands }, boxes: state.boxes.map((b) => ({ ...b })) }),
     onStatus(listener) {

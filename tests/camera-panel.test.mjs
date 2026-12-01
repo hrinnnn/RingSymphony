@@ -14,9 +14,10 @@ globalThis.requestAnimationFrame = () => 0
 globalThis.setInterval = () => 0
 globalThis.document = { addEventListener: (type, handler) => { documentEvents[type] = handler } }
 try {
-  let state = 'off', starts = 0, stops = 0
+  let state = 'off', starts = 0, stops = 0, recenters = 0
   const prefs = new Map()
   const tracker = { status: () => ({ state, hands: {}, fps: 0 }), onStatus() {}, reasons: () => [], video: null,
+    pointerGain: 1.4, setPointerGain(value) { this.pointerGain = value }, recenterPointers() { recenters++; return 2 },
     async enable() { starts++; state = 'on' }, disable() { stops++; state = 'off' } }
   const chip = node(), host = node()
   const panel = createCameraPanel({ tracker, chip, host, offer: null, log: { entries: () => [] },
@@ -25,6 +26,11 @@ try {
   assert.equal(host.hidden, false, 'the header opens the dedicated camera panel')
   assert.equal(starts, 0, 'opening settings must not request camera permission')
   assert.equal(chip.attrs['aria-expanded'], 'true')
+  const gain = host.querySelector('.camera-pointer-gain')
+  gain.value = '1.8'; gain.handlers.input()
+  assert.equal(tracker.pointerGain, 1.8)
+  await host.handlers.click({ target: { closest: () => ({ dataset: { act: 'camera-recenter' } }) } })
+  assert.equal(recenters, 1, 'the framing panel can center pointers in a comfortable hand position')
   const toggle = () => host.handlers.click({ target: { closest: () => ({ dataset: { act: 'camera-toggle' } }) } })
   await toggle()
   assert.equal(starts, 1)

@@ -37,13 +37,17 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
     <div class="panel-head"><h3>摄像头</h3><button type="button" class="panel-close" data-act="camera-close" aria-label="关闭摄像头设置">×</button></div>
     <div class="ring-calibration ring-camera">
       <strong>摄像头（可选）</strong>
-      <p>跟踪双手位置，为光标提供位置参考，并辅助戒指判断挥拍方向。不开摄像头也能使用戒指游玩。</p>
+      <p>自由模式用摄像头定位光标，按住同手指环按钮移动圈选、松开确认。关卡可只用指环；自由模式也可用鼠标圈选。</p>
       <button type="button" data-act="camera-toggle">开启摄像头</button>
       <p class="ring-camera-status" aria-live="polite"></p>
       <div class="camera-preview" hidden>
         <div class="camera-frame"><canvas class="camera-overlay"></canvas></div>
-        <p class="camera-hint">把双手放进框内，并试着完整地挥一次下拍：如果手挥到框外，把屏幕往后仰一点。</p>
+        <p class="camera-hint">双手自然放在画面中央，点「光标回中」。小幅移动即可圈选；容易碰到边缘时调大移动倍率。灰色光标表示跟丢并停在原处，恢复后松开按钮重试。</p>
       </div>
+      <label class="setting-row"><span>光标移动倍率</span><b class="camera-pointer-value"></b></label>
+      <input class="camera-pointer-gain" type="range" min="1" max="2.4" step="0.1" aria-label="光标移动倍率">
+      <button type="button" data-act="camera-recenter">光标回中</button>
+      <p class="camera-pointer-note" aria-live="polite"></p>
       <p class="camera-mismatch" hidden>左右手似乎反了：画面里的左右与戒指的左右不一致，请检查戒指戴在哪只手上，或点「交换左右」。</p>
       <details class="camera-debug">
         <summary>摄像头判断统计</summary>
@@ -65,9 +69,18 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
   const reasonsEl = host.querySelector(".camera-reasons")
   const overlay = host.querySelector(".camera-overlay")
   const logNote = host.querySelector(".camera-log-note")
+  const pointerGain = host.querySelector(".camera-pointer-gain")
+  const pointerValue = host.querySelector(".camera-pointer-value")
+  const pointerNote = host.querySelector(".camera-pointer-note")
+  pointerGain.addEventListener("input", () => {
+    tracker.setPointerGain?.(Number(pointerGain.value))
+    pointerValue.textContent = `${(tracker.pointerGain ?? 1.4).toFixed(1)}×`
+  })
 
   function render() {
     const status = tracker.status()
+    pointerGain.value = String(tracker.pointerGain ?? 1.4)
+    pointerValue.textContent = `${(tracker.pointerGain ?? 1.4).toFixed(1)}×`
     const count = (status.hands.left ? 1 : 0) + (status.hands.right ? 1 : 0)
     // The chip reports what the camera can see, not what the ring roles expect. A player with one
     // hand up is being tracked, and saying otherwise would send them hunting for a problem that is
@@ -136,6 +149,10 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
   host.addEventListener("click", async (event) => {
     const act = event.target.closest("[data-act]")?.dataset.act
     if (act === "camera-close") setOpen(false)
+    else if (act === "camera-recenter") {
+      const count = tracker.recenterPointers?.() ?? 0
+      pointerNote.textContent = count ? `已将 ${count} 只手的当前位置设为光标中心` : "请先让摄像头看到手"
+    }
     else if (act === "camera-toggle") {
       await toggleCamera()
     } else if (act === "camera-export") {
@@ -184,14 +201,19 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
     }
     const context = overlay.getContext("2d")
     context.clearRect(0, 0, width, height)
+    const videoWidth = tracker.video.videoWidth || width
+    const videoHeight = tracker.video.videoHeight || height
+    const scale = Math.min(width / videoWidth, height / videoHeight)
+    const imageWidth = videoWidth * scale, imageHeight = videoHeight * scale
+    const offsetX = (width - imageWidth) / 2, offsetY = (height - imageHeight) / 2
     for (const box of tracker.status().boxes ?? []) {
       // The video is mirrored by CSS for display while inference runs on unmirrored pixels, so the
       // box has to be mirrored here to land on the hand the player sees. Mirroring the pixels
       // instead would invert MediaPipe's handedness and cause the very bug this is meant to show.
-      const left = (1 - box.x1) * width
-      const top = box.y0 * height
-      const w = (box.x1 - box.x0) * width
-      const h = (box.y1 - box.y0) * height
+      const left = offsetX + (1 - box.x1) * imageWidth
+      const top = offsetY + box.y0 * imageHeight
+      const w = (box.x1 - box.x0) * imageWidth
+      const h = (box.y1 - box.y0) * imageHeight
       const colour = ROLE_COLOUR[box.role] ?? "#ffffff"
       context.strokeStyle = colour
       context.lineWidth = 2
@@ -235,7 +257,7 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
       offer.innerHTML = `
         <div class="camera-offer-card">
           <strong>要用摄像头吗？（可选）</strong>
-          <p>摄像头跟踪双手位置，并辅助挥拍方向判断。<br>只在本机运行，画面不会离开这台电脑，随时可以在「摄像头」面板里关掉。</p>
+          <p>自由模式用摄像头定位光标，配合指环按钮圈选；关卡和鼠标圈选可不开摄像头。<br>只在本机运行，画面不会离开这台电脑，随时可以在「摄像头」面板里关掉。</p>
           <div class="camera-offer-actions">
             <button type="button" data-act="camera-yes" class="candy mint">开启摄像头</button>
             <button type="button" data-act="camera-no" class="candy plain">先不用</button>

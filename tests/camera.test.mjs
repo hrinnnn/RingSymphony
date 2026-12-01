@@ -460,6 +460,20 @@ console.log('tracker helper tests passed')
 
 console.log('tracker notification tests passed')
 
+{
+  const tracker = createCameraTracker({ now: () => 1 })
+  const hand = (x, y) => Array.from({ length: 21 }, () => ({ x, y, z: 0 }))
+  tracker.__observe({ handedness: [[{ categoryName: 'Right', score: 0.95 }], [{ categoryName: 'Right', score: 0.6 }]],
+    landmarks: [hand(0.3, 0.5), hand(0.8, 0.5)] }, 1)
+  assert.deepEqual(tracker.hand('right'), { x: 0.3, y: 0.5, t: 1 }, 'a weaker duplicate cannot fling the cursor to the other hand')
+  assert.equal(tracker.framesFor('right', 1).length, 1, 'duplicate labels cannot add two samples at the same timestamp')
+  tracker.__observe({ handedness: [[{ categoryName: 'Right', score: 0.99 }], [{ categoryName: 'Right', score: 0.8 }]],
+    landmarks: [hand(-0.2, 0.5), hand(0.35, 0.5)] }, 1)
+  assert.equal(tracker.hand('right').x, 0.35, 'an out-of-frame duplicate does not hide a visible hand')
+  tracker.__observe({ handedness: [[{ categoryName: 'Right', score: 0.9 }]], landmarks: [hand(NaN, 0.5)] }, 1)
+  assert.equal(tracker.hand('right'), null, 'invalid palm coordinates do not reach the cursor')
+}
+
 // ---------- overlay boxes ----------
 //
 // The tracker reports a box per detected hand so the preview can label them. This is not
@@ -522,4 +536,24 @@ console.log('overlay box tests passed')
   tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(0.3, 0.5)] }, time)
   time += 0.5
   assert.equal(tracker.hand('right'), null, 'stale frames must not remain usable')
+}
+
+{
+  let time = 1
+  const tracker = createCameraTracker({ now: () => time })
+  const hand = (x, y) => Array.from({ length: 21 }, () => ({ x, y, z: 0 }))
+  tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(0.3, 0.6)] }, time)
+  assert.equal(tracker.recenterPointers(), 1)
+  assert.equal(tracker.pointer('right').x, 0.5)
+  assert.equal(tracker.pointer('right').y, 0.5)
+  tracker.__observe({ handedness: [], landmarks: [] }, time + 0.04)
+  time += 0.08
+  assert.equal(tracker.hand('right'), null, 'direction judging still sees the missing hand')
+  assert.equal(tracker.pointer('right').x, 0.5, 'a brief dropout holds the last measured pointer without prediction')
+  time += 0.1
+  assert.equal(tracker.pointer('right').tracking, 'holding', 'the last measured point stays visible during short gaps')
+  tracker.__observe({ handedness: [], landmarks: [] }, time)
+  time += 0.7
+  tracker.__observe({ handedness: [], landmarks: [] }, time)
+  assert.equal(tracker.pointer('right').tracking, 'lost', 'confirmed loss freezes the cursor instead of blinking')
 }

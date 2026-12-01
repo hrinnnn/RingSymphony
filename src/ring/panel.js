@@ -61,7 +61,7 @@ export function createRingPanel({ button, panel, input }) {
       <p class="ring-direction-stats"></p>
       <button type="button" data-act="clear-direction-stats">清零统计</button>
     </details>
-    <p class="ring-note">右手击拍，左手抬/压掌和画圈，任一只手握拳收束。</p>`
+    <p class="ring-note">自由模式：开启摄像头定位光标，按住同手按钮移动圈选、松开确认；也可用鼠标圈选。关卡按提示挥拍或抬压掌。</p>`
   const linkEl = panel.querySelector(".ring-link")
   const listEl = panel.querySelector(".ring-list")
   const swapEl = panel.querySelector('[data-act="swap"]')
