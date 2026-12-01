@@ -10,6 +10,7 @@ import { dirname, join, normalize } from "node:path"
 import { captureStorage } from "./tools/capture-storage.mjs"
 
 const wasmDir = join(dirname(fileURLToPath(import.meta.resolve("@mediapipe/tasks-vision"))), "wasm")
+const visionBundle = fileURLToPath(import.meta.resolve("@mediapipe/tasks-vision"))
 
 const TYPES = { ".wasm": "application/wasm", ".js": "text/javascript", ".mjs": "text/javascript" }
 
@@ -20,8 +21,9 @@ function mediapipeWasm() {
       server.middlewares.use("/mediapipe", async (req, res, next) => {
         // Strip the query Vite appends to module requests, and refuse anything that climbs out.
         const name = normalize(decodeURIComponent((req.url || "").split("?")[0])).replace(/^(\.\.[/\\])+/, "")
-        const file = join(wasmDir, name)
-        if (!file.startsWith(wasmDir)) return next()
+        const file = name === '\\vision_bundle.mjs' || name === '/vision_bundle.mjs' || name === 'vision_bundle.mjs'
+          ? visionBundle : join(wasmDir, name)
+        if (file !== visionBundle && !file.startsWith(wasmDir)) return next()
         try {
           if (!(await stat(file)).isFile()) return next()
         } catch {
@@ -34,6 +36,8 @@ function mediapipeWasm() {
     },
     async closeBundle() {
       await cp(wasmDir, "dist/mediapipe", { recursive: true })
+      await cp(visionBundle, "dist/mediapipe/vision_bundle.mjs")
+      await cp("models", "dist/models", { recursive: true })
     },
   }
 }

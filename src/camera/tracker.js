@@ -9,6 +9,7 @@
 // module unimportable under Node, which the helper tests need.
 import { cameraDirection } from "./direction.js"
 import { createFrameBudget } from "./frame-budget.js"
+import { createWorkerLandmarker } from "./worker-client.js"
 
 // MediaPipe landmark indices. The wrist and the base of the middle finger straddle the palm, so
 // their midpoint tracks the hand as a whole rather than a finger that happens to be extended.
@@ -22,6 +23,14 @@ const BUFFER_SECONDS = 1
 // Frames of sustained contradiction before the role mismatch is reported. One frame is a tracking
 // blip, especially when hands cross; a run of them is a setup problem.
 const MISMATCH_FRAMES = 30
+
+export function cameraErrorText(error, context = "摄像头启动失败") {
+  const message = typeof error === "string" ? error : error?.message
+  if (message && message !== "[object Event]") return message
+  const source = error?.target?.src || error?.filename
+  if (source) return `${context}：无法加载 ${source}`
+  return `${context}（${error?.type || error?.name || "资源加载错误"}）。请确认打开的是指环指挥页面。`
+}
 
 // MediaPipe reports the *subject's* anatomical hand. The game's roles are separate and mutable —
 // setRole, 交换左右 and silent auto-allocation can all put the "right" role on the ring worn on
@@ -49,14 +58,17 @@ export function createCameraTracker({
   wasmPath = "/mediapipe",
   getUserMedia = (constraints) => navigator.mediaDevices.getUserMedia(constraints),
   loadVision = () => import("@mediapipe/tasks-vision"),
+  createWorker = typeof Worker === "function" && typeof createImageBitmap === "function" && typeof OffscreenCanvas === "function"
+    ? createWorkerLandmarker : null,
 } = {}) {
   const buffers = { left: [], right: [] }
   const listeners = new Set()
-  const state = { state: "off", fps: 0, hands: { left: false, right: false }, mismatch: false, error: null, boxes: [] }
+  const state = { state: "off", fps: 0, hands: { left: false, right: false }, mismatch: false, error: null, boxes: [], execution: null }
 
   let video = null
   let stream = null
   let landmarker = null
+  let modelAbort = null
   let running = false
   let generation = 0
   let frameTimes = []
@@ -90,7 +102,7 @@ export function createCameraTracker({
     contradicted = 0
     frameTimes = []
     state.fps = 0
-    frameBudget = createFrameBudget()
+    frameBudget = createFrameBudget({ maxFps: state.execution === "worker" ? 24 : 20 })
   }
 
   function observe(result, t) {
@@ -155,7 +167,7 @@ export function createCameraTracker({
     }
   }
 
-  function loop(session) {
+  async function loop(session) {
     if (session !== generation || !running || !video || !landmarker) return
     const schedule = () => {
       if (session !== generation || !running) return
@@ -172,20 +184,24 @@ export function createCameraTracker({
       // detectForVideo wants a monotonically increasing millisecond timestamp of its own; the
       // page-clock time is what the buffers are stamped with, since that is the clock ring events
       // are comparable on.
-      observe(landmarker.detectForVideo(video, performance.now()), t)
+      const result = await landmarker.detectForVideo(video, performance.now())
+      if (session !== generation || !running) return
+      observe(result, t)
       failures = 0
     } catch (error) {
+      if (session !== generation || !running) return
       // A single bad frame is not worth tearing the tracker down for. A persistent failure is a
       // different thing and must not stay silent: swallowing it would look identical to "your
       // hands are not in frame", and send the player hunting for a problem that is not theirs.
       failures += 1
-      if (failures === 30) setState("error", `识别失败：${error?.message ?? error}`)
+      if (failures === 30) setState("error", cameraErrorText(error, "识别失败"))
     }
-    frameBudget.finish(Math.max(0, now() - started))
+    frameBudget.finish(Math.max(0, now() - started) * (state.execution === "worker" ? 0.75 : 1))
     schedule()
   }
 
   return {
+    get enabled() { return running || state.state === "starting" },
     get video() { return video },
     status: () => ({ ...state, hands: { ...state.hands }, boxes: state.boxes.map((b) => ({ ...b })) }),
     onStatus(listener) {
@@ -209,37 +225,52 @@ export function createCameraTracker({
         stream = opened
       } catch (error) {
         if (session !== generation) return false
-        setState(error?.name === "NotAllowedError" ? "denied" : "error", error?.message ?? String(error))
+        setState(error?.name === "NotAllowedError" ? "denied" : "error", cameraErrorText(error))
         return false
       }
       try {
-        const { FilesetResolver, HandLandmarker } = await loadVision()
-        if (session !== generation) return false
-        const fileset = await FilesetResolver.forVisionTasks(wasmPath)
-        if (session !== generation) return false
-        const created = await HandLandmarker.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
-          runningMode: "VIDEO",
-          numHands: 2,
-          // Below MediaPipe's 0.5 defaults. A conducting hand is moving, often motion-blurred,
-          // and lit by whatever the room has, so the default thresholds drop it on exactly the
-          // frames that matter. A false hand costs little here — cameraDirection still demands
-          // real displacement before it will overrule anything — while a missed hand costs the
-          // verdict entirely.
-          minHandDetectionConfidence: 0.3,
-          minHandPresenceConfidence: 0.3,
-          minTrackingConfidence: 0.3,
-        })
-        if (session !== generation) {
-          created.close()
-          return false
+        modelAbort = new AbortController()
+        if (createWorker) {
+          try {
+            const created = await createWorker({ modelPath, wasmPath, signal: modelAbort.signal })
+            if (session !== generation) { created.close(); return false }
+            landmarker = created
+            state.execution = "worker"
+          } catch (error) {
+            if (session !== generation) return false
+            // Browsers without a working worker/WebGL path retain camera support.
+          }
         }
-        landmarker = created
+        if (!landmarker) {
+          const { FilesetResolver, HandLandmarker } = await loadVision()
+          if (session !== generation) return false
+          const fileset = await FilesetResolver.forVisionTasks(wasmPath)
+          if (session !== generation) return false
+          const created = await HandLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
+            runningMode: "VIDEO",
+            numHands: 2,
+            // Below MediaPipe's 0.5 defaults. A conducting hand is moving, often motion-blurred,
+            // and lit by whatever the room has, so the default thresholds drop it on exactly the
+            // frames that matter. A false hand costs little here — cameraDirection still demands
+            // real displacement before it will overrule anything — while a missed hand costs the
+            // verdict entirely.
+            minHandDetectionConfidence: 0.3,
+            minHandPresenceConfidence: 0.3,
+            minTrackingConfidence: 0.3,
+          })
+          if (session !== generation) {
+            created.close()
+            return false
+          }
+          landmarker = created
+          state.execution = "main"
+        }
       } catch (error) {
         if (session !== generation) return false
         stream?.getTracks().forEach((track) => track.stop())
         stream = null
-        setState("error", error?.message ?? String(error))
+        setState("error", cameraErrorText(error, "识别资源加载失败"))
         return false
       }
 
@@ -265,6 +296,9 @@ export function createCameraTracker({
     disable(reason = "off") {
       generation += 1
       running = false
+      modelAbort?.abort()
+      modelAbort = null
+      state.execution = null
       stream?.getTracks().forEach((track) => track.stop())
       stream = null
       landmarker?.close?.()
