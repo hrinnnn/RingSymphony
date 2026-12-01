@@ -7,6 +7,7 @@ import { createFusion, fuseDirection } from "../camera/fuse.js"
 import { createClockOffset, createGyroBias } from "./signal.js"
 import { causalFeatures, causalSequence, createCausalClassifier } from "./causal-classifier.js"
 import { validRingButton } from "./buttons.js"
+import { createCursorMotion } from "./cursor-motion.js"
 
 const ROLE_KEY = "ringsymphony.roles.v2"
 const COMP_KEY = "ringsymphony.compensation"
@@ -265,7 +266,7 @@ export function createRingInput({
     ring.beatPreview = null
     ring.lastFeature = null
     ring.motionHeld = false
-    ring.motionVUp = ring.motionQuiet = 0
+    ring.cursorMotion = onMotion ? createCursorMotion() : null
     // After the reset, not before: a restored calibration brings its own bias, and clearing it
     // here would leave the panel showing 校准完成 while the live feed carried an offset the
     // templates were never built against.
@@ -402,6 +403,7 @@ export function createRingInput({
       }
       ring.history = []
       ring.gravity.reset()
+      ring.cursorMotion?.reset(restarted)
       ring.lastGravityT = null
     }
     ring.lastT = t
@@ -442,19 +444,12 @@ export function createRingInput({
       const dt = ring.lastGravityT == null ? 0.005 : Math.min(GRAVITY_STEP, Math.max(0.001, t - ring.lastGravityT))
       ring.lastGravityT = t
       const up = ring.gravity.update(message.acc, gyr, dt, gap > 0.025)
+      const cursorActive = Boolean(onMotion && motionActive(ring.hand, ring.address))
+      const cursorMotion = up && ring.cursorMotion ? ring.cursorMotion.push(message.acc, gyr, up, dt, cursorActive) : null
       ring.history.push({ t, gyr, acc: message.acc, up: up ? [...up] : null })
       while (ring.history.length && ring.history[0].t < t - 0.8) ring.history.shift()
-      if (onMotion && up && gap > 0 && gap <= RESET_GAP && motionActive(ring.hand, ring.address)) {
-        const wYaw = gyr[0] * up[0] + gyr[1] * up[1] + gyr[2] * up[2]
-        const [ax, ay, az] = message.acc
-        const aUp = ax * up[0] + ay * up[1] + az * up[2] - 9.81
-        const quiet = w < 0.12 && Math.hypot(ax - 9.81 * up[0], ay - 9.81 * up[1], az - 9.81 * up[2]) < 0.35
-        ring.motionQuiet = quiet ? (ring.motionQuiet ?? 0) + dt : 0
-        ring.motionVUp = ring.motionQuiet >= 0.05 ? 0
-          : (ring.motionVUp ?? 0) * Math.exp(-dt / 0.35) + (Math.abs(aUp) < 0.25 ? 0 : aUp) * dt
-        onMotion({ hand: ring.hand, address: ring.address, dt, wYaw, vUp: ring.motionVUp, speed: w })
-      } else if (onMotion) {
-        ring.motionVUp = ring.motionQuiet = 0
+      if (cursorActive && up && gap > 0 && gap <= RESET_GAP) {
+        onMotion({ hand: ring.hand, address: ring.address, dt, ...cursorMotion })
       }
     }
     const capturing = ring.hand === "right" && direction.status(arrival).pending
@@ -651,7 +646,6 @@ export function createRingInput({
       if (!ring?.hand || ring.offset === null) return
       if (message.action === "down" || message.action === "up") {
         ring.motionHeld = message.action === "down"
-        ring.motionVUp = ring.motionQuiet = 0
       }
       const { hand, address, name } = ring
       const arrival = now()

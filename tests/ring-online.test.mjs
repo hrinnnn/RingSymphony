@@ -47,24 +47,49 @@ function motionReplay(rotate) {
   assert.equal(hand, "left")
   assert.equal(address, "L")
   assert.ok(Math.abs(dt - 0.005) < 1e-9 && Math.abs(wYaw - 2) < 0.01 && vUp > 0.15)
-  for (let i = 221; i <= 232; i++) feed(i * 0.005, zero, i)
+  // Finish the first physical stroke by decelerating, then hold still.
+  for (let i = 221; i <= 239; i++) feed(i * 0.005, zero, i, -2)
+  for (let i = 240; i <= 280; i++) feed(i * 0.005, zero, i)
   assert.equal(motions.at(-1).vUp, 0, "stationary motion clears vertical drift")
-  feed(1.165, zero, 233, 2)
+  for (let i = 281; i <= 286; i++) feed(i * 0.005, zero, i, 2)
+  const beforeButtons = motions.at(-1).vUp
+  assert.ok(beforeButtons > 0.05, 'the button transition is exercised during a moving vertical stroke')
   press(false)
   press(true)
-  feed(1.17, zero, 234)
-  assert.ok(Math.abs(motions.at(-1).vUp) < 1e-6,
-    `release and repress clears velocity even without an intervening IMU frame: ${JSON.stringify(motions.at(-1))}`)
-  for (let i = 235; i <= 250; i++) feed(i * 0.005, zero, i, -2)
+  feed(1.435, zero, 287)
+  assert.ok(Math.abs(motions.at(-1).vUp - beforeButtons) < 1e-6, 'button transitions do not interrupt continuous cursor velocity')
+  for (let i = 288; i <= 307; i++) feed(i * 0.005, zero, i, -2)
   assert.ok(motions.at(-1).vUp < -0.13, "vertical motion does not require rotation")
-  feed(1.35, zero, 251)
+  feed(1.63, zero, 308)
   assert.equal(motions.at(-1).dt, 0.02, "short gaps cannot multiply a returning gyro sample")
   const beforeReset = motions.length
-  feed(1.75, zero, 252)
+  feed(2.03, zero, 309)
   assert.equal(motions.length, beforeReset, "long gaps do not move the cursor")
   return upward
 }
 const referenceMotion = motionReplay(vector => vector)
+{
+  let arrival = 20
+  const motions = []
+  const input = createRingInput({ now: () => arrival, WebSocketImpl: null,
+    boundHands: { left: 'L', right: 'R' }, motionActive: () => true,
+    onMotion: motion => motions.push(motion) })
+  input.feed({ type: 'status', rings: [{ address: 'L', connected: true }, { address: 'R', connected: true }] })
+  let countAtRelease
+  for (let i = 0; i < 2000; i++) {
+    arrival = 20 + i * 0.005
+    if (i === 250 || i === 1250) {
+      if (i === 1250) countAtRelease = motions.length
+      for (const address of ['L', 'R']) input.feed({ ...button, address, timestamp: i * 0.005,
+        event: i === 250 ? 0 : 1, action: i === 250 ? 'down' : 'up', label: i === 250 ? '按下' : '松开' })
+    }
+    for (const [address, g] of [['L', 9.0], ['R', 10.7]]) input.feed({ type: 'imu', address,
+      timestamp: i * 0.005, sequence: i, acc: [0, 0, g + Math.sin(i) * 0.02], gyr: [0, 0, 0] })
+  }
+  assert.ok(motions.length > countAtRelease, 'releasing both buttons preserves both cursor streams')
+  assert.ok(motions.some(m => m.hand === 'left') && motions.some(m => m.hand === 'right'))
+  assert.ok(motions.every(m => m.vUp === 0 && m.wYaw === 0), 'two still rings with opposite accelerometer offsets cannot drift in opposite directions')
+}
 {
   let arrival = 20
   let active = true
@@ -83,10 +108,11 @@ const referenceMotion = motionReplay(vector => vector)
   assert.ok(motions.some(motion => motion.wYaw > 1.9), "unbuttoned ring motion reaches the cursor")
   input.feed({ ...button, timestamp: 1.1, event: 0, action: "down", label: "按下" })
   feed(221, 2)
+  assert.ok(motions.some(motion => motion.wYaw > 1.9), "holding the physical button enables relative movement")
   input.feed({ ...button, timestamp: 1.105, event: 1, action: "up", label: "松开" })
   const afterRelease = motions.length
   feed(222, 2)
-  assert.ok(motions.length > afterRelease, "button release must not stop cursor updates")
+  assert.ok(motions.length > afterRelease, "button release does not stop cursor updates")
   active = false
   const beforeLeaving = motions.length
   feed(223, 2)
