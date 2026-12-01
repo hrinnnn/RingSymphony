@@ -292,7 +292,18 @@ console.log('Input hub: offline rings ignored, auto left/right, swap, persisted 
   await new Promise(r => setTimeout(r, 200))
   assert.ok(lines.some(l => JSON.parse(l).type === 'bridge' && JSON.parse(l).tcp === true), 'client is told Ring Studio is connected')
   assert.deepEqual(lines.filter(l => JSON.parse(l).type === 'imu').map(l => JSON.parse(l).sequence), [1, 2], 'IMU lines arrive intact and in order')
-  assert.ok(received.join('').includes('"subscribe"'), 'bridge subscribes to the IMU stream')
+  assert.deepEqual(JSON.parse(received.join('').split('\n').find(line => line.includes('"subscribe"'))).streams, ['imu', 'button'])
+  const buttons = ['down', 'up', 'click', 'long', 'double'].map((action, event) => ({
+    type: 'button', address: 'A', name: 'R', timestamp: 1.01 + event * 0.1,
+    seq: event, event, action, label: ['按下', '松开', '单击', '长按', '双击'][event],
+  }))
+  studioSocket.write(buttons.map(button => JSON.stringify(button)).join('\n') + '\n')
+  await new Promise(r => setTimeout(r, 100))
+  assert.deepEqual(lines.map(line => JSON.parse(line)).filter(message => message.type === 'button'), buttons, 'button actions reach the browser unchanged and in order')
+  studioSocket.write('{"type":"error","message":"unsupported_stream"}\n')
+  await new Promise(r => setTimeout(r, 100))
+  const subscriptions = received.join('').split('\n').filter(line => line.includes('"subscribe"')).map(line => JSON.parse(line))
+  assert.deepEqual(subscriptions.at(-1).streams, ['imu'], 'legacy Studio falls back to an IMU subscription')
   const foreign = new WebSocket(url, { origin: 'https://example.com' })
   const rejected = await new Promise(resolve => { foreign.on('error', () => resolve(true)); foreign.on('open', () => resolve(false)) })
   assert.ok(rejected, 'pages from other origins are refused')

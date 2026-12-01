@@ -98,7 +98,7 @@ uv run bridge/ble_bridge.py --addresses AA:BB:CC:DD:EE:01 AA:BB:CC:DD:EE:02
 
 摄像头看不到某只手时，在线指环仍会通过手腕左右旋转、手部上下运动控制相对光标；松开按钮后光标继续跟随，只停止记录选择轨迹。纯 IMU 不能提供稳定的绝对平移位置，建议开启摄像头获取位置参考。以纯指环开始的圈选保持相对坐标；以摄像头开始的圈选若跟丢会取消，松开后可重试。开放轨迹可以提交区域，但没有面积的直线往返和微小抖动不选中。鼠标点选、鼠标套索仍可用；自由模式不再通过无按钮的 IMU 画圈直接选中目标。按钮功能需要自建 BLE Bridge。
 
-#### 使用原版 Ring Studio（纯 IMU 保底）
+#### 使用 Ring Studio
 
 按 Ringo 实验室的原有步骤启动 Ring Studio 并连接戒指，确认本机 TCP `127.0.0.1:17888` 可用。然后运行：
 
@@ -106,7 +106,7 @@ uv run bridge/ble_bridge.py --addresses AA:BB:CC:DD:EE:01 AA:BB:CC:DD:EE:02
 npm run ring
 ```
 
-两种桥接都支持原来的 IMU 手势。按钮功能由自建 BLE Bridge 提供。
+两种桥接都支持 IMU 手势。此工作区的 `ring` 已支持 TCP 按钮订阅，更新后需重启 Ring Studio 和 `npm run ring`，再刷新网页。旧版 Studio 不支持按钮时桥接会退回 IMU 订阅；要使用按钮请从此工作区的 `ring` 启动，或使用自建 BLE Bridge。
 
 #### 连接后游玩
 
