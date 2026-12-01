@@ -18,6 +18,8 @@ for (const piece of PIECES) {
   }
   for (const part of entry.on) assert.ok(events.some((event) => event.part === part && event.time.startsWith("0:")), `${piece.id} ${part} plays from the start`)
   const chart = buildPieceChart(piece)
+  assert.ok(chart.cues.every(cue => cue.kind !== 'circle'), `${piece.id} does not require circling`)
+  assert.ok(chart.phrases.every(phrase => (phrase.cues || []).every(cue => cue.kind !== 'circle')), 'phrase hints do not ask for circles either')
   assert.ok(chart.cues.some((cue) => cue.kind === "beat"))
   assert.ok(chart.duration - chart.countIn < 65)
   if (piece.endBeat) {

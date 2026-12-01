@@ -20,7 +20,6 @@ export function noteEvent(part, note, dur, vel) {
 //
 // A cue laid over a phrase. `at` is "bar:beat" inside the piece (bar is 0-based).
 // point  — indicate one section and bring it in: { kind: "point", part, at }
-// circle — gather several sections:            { kind: "circle", parts, at }
 // swell  — raise or lower over several beats:  { kind: "swell", dir: "up"|"down", parts: "all"|string[], at, beats }
 export const PHRASES = {
   canon: [
@@ -28,7 +27,7 @@ export const PHRASES = {
     { bar: 2, bars: 2, hand: "right", cues: [{ kind: "point", part: "violin", at: "2:0" }] },
     { bar: 4, bars: 2, hand: "right", cues: [{ kind: "point", part: "flute", at: "4:0" }] },
     { bar: 6, bars: 2, hand: "both", cues: [{ kind: "point", part: "horn", at: "6:0" }] },
-    { bar: 8, bars: 2, hand: "right", cues: [{ kind: "circle", parts: ["violin", "flute"], at: "8:0" }] },
+    { bar: 8, bars: 2, hand: "right" },
     { bar: 10, bars: 2, hand: "left", cues: [{ kind: "swell", dir: "up", parts: "all", at: "10:0", beats: 8 }] },
     { bar: 12, bars: 2, hand: "right", cues: [{ kind: "swell", dir: "down", parts: "all", at: "12:0", beats: 8 }] },
     { bar: 14, bars: 1, hand: "cut" },
@@ -53,7 +52,7 @@ export const PHRASES = {
   nachtmusik: [
     { bar: 0, bars: 8, hand: "right" },
     { bar: 8, bars: 4, hand: "left" },
-    { bar: 12, bars: 4, hand: "right", cues: [{ kind: "circle", parts: ["violin", "flute"], at: "12:0" }] },
+    { bar: 12, bars: 4, hand: "right" },
     { bar: 16, bars: 8, hand: "both", cues: [{ kind: "swell", dir: "up", parts: "all", at: "16:0", beats: 8 }] },
     { bar: 24, bars: 8, hand: "left" },
     { bar: 32, bars: 2, hand: "right", cues: [{ kind: "swell", dir: "down", parts: "all", at: "32:0", beats: 8 }] },

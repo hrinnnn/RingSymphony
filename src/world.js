@@ -1090,21 +1090,21 @@ export function createWorld(canvas, laneCanvas) {
       if (gesture === "beat" || gesture === "beatPreview") {
         const stroke = gesture === "beat" ? ictus(u) : 0.18 * smooth(u / 0.3) * (1 - smooth((u - 0.55) / 0.45))
         if (direction === "down" || direction === "up") {
-          rest.y += (direction === "up" ? 1 : -1) * 0.22 * stroke
+          rest.y += (direction === "up" ? 1 : -1) * 0.14 * stroke
         } else {
           const side = direction === "right" ? 1 : -1
-          rest.x += side * 0.24 * stroke
-          rz = -side * 0.42 * stroke
+          rest.x += side * 0.14 * stroke
+          rz = -side * 0.18 * stroke
         }
       } else if (gesture === "palm") {
-        const lift = smooth(age / 0.85) * (1 - smooth((age - 1.05) / 0.85))
-        rest.y += (direction === "up" ? 0.17 : -0.12) * lift
+        const lift = smooth(age / 0.14) * (1 - smooth((age - 0.28) / 0.32))
+        rest.y += (direction === "up" ? 1 : -1) * 0.10 * lift
       } else if (gesture === "point") {
         const reach = smooth(age / 0.2) * (1 - smooth((age - 0.55) / 0.35))
         rest.y += 0.06 * reach
-        rest.z -= 0.17 * reach
-        if (state.aimX !== undefined) rest.x += (state.aimX - rest.x) * reach
-      } else if (gesture === "circle") {
+        rest.z -= (levelHands ? 0.05 : 0.17) * reach
+        if (state.aimX !== undefined && !levelHands) rest.x += (state.aimX - rest.x) * reach
+      } else if (gesture === "circle" && !levelHands) {
         const angle = smooth(u) * 2 * Math.PI
         const side = index ? -1 : 1
         rest.x += side * 0.13 * Math.sin(angle)
@@ -1116,7 +1116,7 @@ export function createWorld(canvas, laneCanvas) {
         rz = (index ? -1 : 1) * 0.28 * close
       }
 
-      item.position.lerp(rest, index ? 0.5 : 0.4)
+      item.position.lerp(rest, 0.5)
       item.rotation.z = THREE.MathUtils.lerp(item.rotation.z, rz, 0.32)
       const base = rests[index]
       const anchor = new THREE.Vector3(base.x + (index ? 0.03 : -0.03), base.y - (index ? 0.32 : 0.42), base.z + 0.16)
@@ -1261,8 +1261,9 @@ export function createWorld(canvas, laneCanvas) {
       return { part: person.userData.part, x: (p.x + 1) / 2 * rect.width, y: (1 - p.y) / 2 * rect.height }
     })
   }
-  const poseDurations = { beat: 0.30, beatPreview: 0.20, palm: 1.9, point: 0.9, circle: 0.92, fist: 0.8 }
+  const poseDurations = { beat: 0.30, beatPreview: 0.20, palm: 0.6, point: 0.9, circle: 0.92, fist: 0.8 }
   function pose(which, gesture, detail) {
+    if (levelHands && gesture === "circle") return
     const state = handStates[which === "right" ? 1 : 0]
     const now = performance.now() / 1000
     if (gesture === "beatPreview" && now < state.until) return
