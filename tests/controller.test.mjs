@@ -327,12 +327,15 @@ assert.ok(Math.abs(audio.dynamicsDuration - 180 / audio.tempo) < 1e-9)
 key('1')
 gesture('fist', 'left')
 assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: false })
-key('1')
 gesture('strike', 'left')
 assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true })
+key('Escape')
 key('4')
 key('s')
 assert.equal(audio.soloCommand, 'cello', 'cello can take the lead')
+tick(0)
+assert.match(node('#cue-hint').textContent, /已选.*大提琴/, 'solo keeps the command selection')
+key('Escape')
 key('3')
 key('d')
 assert.equal(audio.sectionDynamics.direction, 'down')
@@ -460,6 +463,7 @@ gesture('strike', 'left')
 assert.equal(audio.freeStarts, starts + 1)
 assert.deepEqual([...audio.freeRun.open], ['flute'])
 audio.soloCommand = undefined
+key('Escape')
 ringButton('double', 'left')
 assert.equal(audio.soloCommand, undefined, 'solo needs exactly one selected section')
 clickPart('flute')
@@ -468,6 +472,7 @@ assert.equal(audio.soloCommand, undefined)
 ringButton('double', 'left')
 assert.equal(audio.soloCommand, 'flute')
 const stops = audio.freeStops
+key('Escape')
 ringButton('long', 'right')
 assert.equal(audio.freeStops, stops + 1)
 
@@ -637,6 +642,7 @@ now += 1000
 gesture('strike', 'right')
 assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true }, 'unbuttoned right strike starts the selection')
 assert.deepEqual(poses.at(-1), ['right', 'point', 'violin'])
+key('Escape')
 now += 1000
 cameraTo(550, 350, 'right')
 gesture('strike', 'right')
@@ -711,6 +717,36 @@ delete trackedHands.right
 cameraEnabled = false
 ringLive.clear()
 console.log('Free camera lasso: bridge down, camera trail, calibration independence, up commit and late click pass')
+
+// Ring selection persists across commands and can be explicitly cancelled.
+await freeButton.handlers.click()
+cameraEnabled = true
+ringLive.add('left'); ringLive.add('right')
+screenPositions = [{ part: 'violin', x: 220, y: 350 }, { part: 'flute', x: 550, y: 350 }]
+for (const hand of ['left', 'right']) {
+  const region = () => {
+    cameraTo(100, 250, hand)
+    ringButton('down', hand)
+    for (const [x, y] of [[650, 250], [650, 450], [100, 450], [100, 250]]) cameraTo(x, y, hand)
+    ringButton('up', hand); ringButton('click', hand); tick(0)
+  }
+  region()
+  assert.match(node('#cue-hint').textContent, /已选.*小提琴.*长笛|已选.*长笛.*小提琴/)
+  region()
+  assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'repeating a selected region deselects it')
+  region()
+  cameraTo(220, 350, hand)
+  ringButton('down', hand); ringButton('up', hand); ringButton('click', hand); tick(0)
+  assert.doesNotMatch(node('#cue-hint').textContent, /小提琴/)
+  assert.match(node('#cue-hint').textContent, /已选.*长笛/)
+  cameraTo(1000, 700, hand)
+  ringButton('down', hand); ringButton('up', hand); ringButton('click', hand); tick(0)
+  assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'an empty-stage tap clears the selection once')
+}
+node('#exit').handlers.click()
+delete trackedHands.left; delete trackedHands.right
+cameraEnabled = false
+ringLive.clear()
 
 // Equal distances in camera pixels stay equal on the stage, and absolute positions return.
 await freeButton.handlers.click()

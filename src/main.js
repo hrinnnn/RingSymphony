@@ -97,6 +97,7 @@ const conductor = createConductor()
 let ending = false
 let freeReady = false
 let freePlaying = false
+// Keep command targets until the user explicitly changes the selection.
 const freeSelection = new Set()
 const freeAims = { left: null, right: null }
 const ringLassos = { left: null, right: null }
@@ -534,9 +535,10 @@ function freeRingButton(event) {
     }
     if (hasLassoArea(trail)) {
       const parts = lassoParts(trail, world.screenPositions())
-      parts.forEach(part => freeSelection.add(part))
+      const deselect = parts.length > 0 && parts.every(part => freeSelection.has(part))
+      parts.forEach(part => deselect ? freeSelection.delete(part) : freeSelection.add(part))
       world.pose(hand, "circle")
-      recordFreeAction("lasso-select", { hand, source: ringLasso.source, trail, parts })
+      recordFreeAction(deselect ? "lasso-deselect" : "lasso-select", { hand, source: ringLasso.source, trail, parts })
     } else if (length < 36) {
       if (command === "long") freeStop(hand)
       else if (command === "double") {
@@ -545,7 +547,7 @@ function freeRingButton(event) {
         // A long action may arrive after up. A held release must
         // keep the selection intact until that action can use it.
         const part = aimedSection(hand)
-        if (part) playPoint(part, inputNow(), hand)
+        playPoint(part, inputNow(), hand)
       }
     } else {
       recordFreeAction("lasso-reject", { hand, source: ringLasso.source, trail, reason: "no-area" })
@@ -963,7 +965,6 @@ async function beginFree() {
         }
         conductor.reset()
         swingEar.reset()
-        freeSelection.clear()
         tallyEl.textContent = String(FREE_BPM)
       },
     })
@@ -991,7 +992,6 @@ function freeStart(hand = "left") {
     if (changed.length) {
       world.pose(hand, "point", changed[0])
       toast(`${names(changed)} · 下一拍加入`)
-      freeSelection.clear()
       recordFreeAction("sections-start", { hand, parts: changed })
     } else if (!list.length) toast("点选或圈选要起奏的乐手")
     return
@@ -999,7 +999,6 @@ function freeStart(hand = "left") {
   conductor.reset()
   dynamics = 1
   freePlaying = playFree(list.length ? list : PARTS)
-  if (freePlaying) freeSelection.clear()
   recordFreeAction("performance-start", { hand, parts: list.length ? list : PARTS, accepted: freePlaying })
 }
 
@@ -1010,7 +1009,6 @@ function freeStop(hand = "left") {
     if (changed.length) {
       world.pose(hand, "fist")
       toast(`${names(changed)} · 下一拍停止`)
-      freeSelection.clear()
       recordFreeAction("sections-stop", { hand, parts: changed })
     }
     return
@@ -1026,7 +1024,6 @@ function freeSolo() {
   if (freeSelection.size > 1) { toast("选一位乐手领奏"); return }
   const part = freeSelection.values().next().value ?? null
   if (queueFreeSolo(part)) {
-    freeSelection.clear()
     recordFreeAction("solo", { part })
     toast(part ? "下一个两小节边界换领奏" : "下一个两小节边界回到合奏")
   }
