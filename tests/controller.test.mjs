@@ -640,7 +640,7 @@ assert.match(node('#cue-hint').textContent, /已选.*小提琴/)
 assert.doesNotMatch(node('#cue-hint').textContent, /长笛/)
 now += 1000
 gesture('strike', 'right')
-assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true }, 'unbuttoned right strike starts the selection')
+assert.deepEqual([...audio.freeRun.open], ['violin'], 'unbuttoned right strike starts only the selection')
 assert.deepEqual(poses.at(-1), ['right', 'point', 'violin'])
 key('Escape')
 now += 1000
@@ -747,6 +747,34 @@ node('#exit').handlers.click()
 delete trackedHands.left; delete trackedHands.right
 cameraEnabled = false
 ringLive.clear()
+
+// Physical beats do not start performances or expand an empty target to all.
+await freeButton.handlers.click()
+const entryStarts = audio.freeStarts
+key('1')
+gesture('beat', 'right', { dir: 'down' })
+assert.equal(audio.freeStarts, entryStarts)
+gesture('strike', 'right')
+assert.deepEqual([...audio.freeRun.open], ['violin'])
+gesture('strike', 'right')
+assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true })
+tick(10)
+gesture('palm', 'left', { dir: 'up' })
+assert.deepEqual(audio.sectionDynamics.parts, ['violin'])
+const entryDynamics = audio.sectionDynamics
+gesture('palm', 'right', { dir: 'down' })
+assert.equal(audio.sectionDynamics, entryDynamics, 'right hand does not alter left-hand dynamics')
+key('Escape')
+audio.freeRun.open.clear()
+key('f')
+assert.deepEqual(audio.sectionCommand, { list: [], open: true })
+node('#exit').handlers.click()
+await freeButton.handlers.click()
+const idleEntryStarts = audio.freeStarts
+gesture('strike', 'right')
+gesture('beat', 'right', { dir: 'down' })
+assert.equal(audio.freeStarts, idleEntryStarts, 'no target means no implicit ensemble start')
+node('#exit').handlers.click()
 
 // Equal distances in camera pixels stay equal on the stage, and absolute positions return.
 await freeButton.handlers.click()

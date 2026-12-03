@@ -596,12 +596,13 @@ function onRing(event) {
         const target = aimedSection(event.hand)
         if (target) freeSelection.add(target)
         // A visible cursor outside the musicians must not accidentally start the whole ensemble.
-        else if (freeAims[event.hand]) return
+        else return
       }
       freeStart(event.hand)
     }
     else if (event.type === "palm") {
-      if (event.hand === "right" || calibration.ready || snapshot.directionMode === "absolute") {
+      if (event.hand !== "left") return
+      if (calibration.ready || snapshot.directionMode === "absolute") {
         playPalm(event.dir, inputNow() - event.age, event.hand, true)
       }
       else toast("请先校准左手抬掌/压掌")
@@ -987,8 +988,7 @@ function freeStart(hand = "left") {
   ensureFreeCapture()
   const list = [...freeSelection]
   if (freePlaying) {
-    const run = freeMix()
-    const changed = queueFreeSections(list.length ? list : run.open.size ? [] : PARTS, true)
+    const changed = queueFreeSections(list, true)
     if (changed.length) {
       world.pose(hand, "point", changed[0])
       toast(`${names(changed)} · 下一拍加入`)
@@ -999,6 +999,7 @@ function freeStart(hand = "left") {
   conductor.reset()
   dynamics = 1
   freePlaying = playFree(list.length ? list : PARTS)
+  if (freePlaying) world.pose(hand, "point", list[0] ?? PARTS[0])
   recordFreeAction("performance-start", { hand, parts: list.length ? list : PARTS, accepted: freePlaying })
 }
 
@@ -1047,7 +1048,8 @@ function freeNudge(direction, hand = "left") {
 function freeBeat(direction, hand = "right", at = performance.now() / 1000, stroke) {
   if (!freeReady || ending) return
   world.pose(hand, "beat", direction || "down")
-  if (!freePlaying) freeStart()
+  // Sensor beats control timing; pointing starts the selected players.
+  if (!freePlaying && !stroke) freeStart(hand)
   if (!freePlaying) return
   const tap = conductor.tap(at)
   if (!tap) return
