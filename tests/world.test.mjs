@@ -46,6 +46,13 @@ assert.equal(effectsTexture.version, effectsVersion + 1, 'changed effects reques
 world.setLevelHands(false)
 assert.equal(world.players.length, 13)
 const { scene, camera } = rendered
+const spotLights = []
+scene.traverse(object => { if (object.isSpotLight) spotLights.push(object) })
+assert.ok(spotLights.length > 0)
+world.setQuality(0.75, 960 * 600)
+assert.ok(spotLights.every(light => !light.visible), 'flow mode removes spot-light shader work')
+world.setQuality(2)
+assert.ok(spotLights.every(light => light.visible), 'high quality restores all spot lights')
 let objects = 0
 scene.traverse(o => { objects++; if (o.isMesh) { assert.ok(o.geometry.attributes.position); assert.ok([...o.geometry.attributes.position.array].every(Number.isFinite)) } })
 console.log('Scene construction:', objects, 'objects; 13 seated musicians; all vertices finite')

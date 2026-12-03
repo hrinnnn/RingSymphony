@@ -49,7 +49,7 @@ export function createSettings({ button, panel, storage = globalThis.localStorag
     <div class="quality-options" role="group" aria-label="画面清晰度">
       ${Object.entries(QUALITY).map(([key, preset]) => `<button type="button" data-act="quality" data-value="${key}">${preset.label}</button>`).join("")}
     </div>
-    <p class="setting-note">画面卡顿就选「流畅」，觉得画面发糊就选「高清」。</p>
+    <p class="setting-note">画面卡顿选「流畅」，会降低舞台清晰度并简化灯光；想看清乐手细节选「高清」。</p>
     <label class="setting-row" for="latency-slider"><span>判定延迟</span><b class="latency-value"></b></label>
     <div class="latency-controls">
       <button type="button" data-act="down">−</button>

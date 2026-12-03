@@ -567,10 +567,12 @@ export function createWorld(canvas, laneCanvas) {
   Object.assign(key.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 0.5, far: 25 })
   key.shadow.bias = -0.001; scene.add(key)
   const rim = new THREE.DirectionalLight(0x8baaff, 0.62); rim.position.set(4, 4, -7); scene.add(rim)
+  const hallLights = []
   for (const x of [-4, 0, 4]) {
     const spot = new THREE.SpotLight(0xffd3a0, 9, 17, 0.51, 0.82, 1.7)
     spot.position.set(x, 6, -1); spot.target.position.set(x * 0.7, 0, -3)
     scene.add(spot, spot.target)
+    hallLights.push(spot)
     oval(scene, [0.09, 0.045, 0.09], glow(0xffe9bd), x, 5.8, -1)
   }
   const floorMap = texture((g, w, h) => {
@@ -1362,6 +1364,10 @@ export function createWorld(canvas, laneCanvas) {
     if (!Number.isFinite(next)) return
     qualityCap = Math.max(0.5, Math.min(2, next))
     qualityMaxPixels = Number.isFinite(maxPixels) && maxPixels > 0 ? maxPixels : Infinity
+    // Keep the key/fill lights and visual cue markers; skip expensive spot-light
+    // shading in the lowest preset. Hiding lights also removes their shader loops.
+    for (const light of hallLights) light.visible = qualityCap > 1
+    for (const { light } of stageSpots) light.visible = qualityCap >= 1
     applyQuality()
   }
   return { resize, update, emit, note, sectionAt, pose, pick, reset, setLevelHands, syncBeats, screenPositions, showChamber, players, renderStats, setQuality }
