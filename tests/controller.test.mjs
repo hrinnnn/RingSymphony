@@ -81,6 +81,10 @@ const names = Object.keys(globalThis.__controller).join(',')
 const source=(await readFile(new URL('../src/main.js',import.meta.url),'utf8')).replace(/^import .* from .*\r?\n/gm,'')
 await import('data:text/javascript;base64,'+Buffer.from(`const {${names}}=globalThis.__controller;\n`+source).toString('base64'))
 const chart=buildChart()
+const practiceSwell = chart.cues.find(cue => cue.kind === 'dynamics')
+assert.ok(practiceSwell.until > practiceSwell.time, 'a practice swell stays open across its fade like a song swell')
+assert.equal(practiceSwell.until - practiceSwell.time, chart.beat * 3, 'it stays open for the three-beat fade')
+assert.equal(practiceSwell.parts, 'all', 'a practice swell targets the whole orchestra like the songs')
 const key = name => keys.keydown({key:name,preventDefault(){}})
 const tick = time => { audio.now=time; nextFrame() }
 const clickPart = part => {
