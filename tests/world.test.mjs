@@ -128,6 +128,18 @@ assert.equal(violinHalo.userData.ring.material.opacity, 1, 'the first sounding n
 visualTime += 1000
 world.update(1, new Set(['violin']))
 assert.ok(violinHalo.userData.ring.material.opacity < 0.5, 'the entrance highlight subsides')
+// Selection reads as a soft bloom outside the ring; sections that merely play keep none.
+const celloHalo = scene.children.find(child => child.visible && child.userData.halo && child.userData.of === 'cello')
+const selectionGlow = violinHalo.userData.selectionGlow
+const glowFrames = sections => {
+  for (let i = 0; i < 60; i += 1) { visualTime += 16; world.update(1, new Set(['violin', 'cello']), sections) }
+}
+glowFrames({ selected: new Set(['violin']), pending: new Map() })
+assert.ok(selectionGlow.visible && selectionGlow.material.opacity > 0.3, 'a selected section gets a soft glow')
+assert.ok(selectionGlow.material.opacity < 0.75, 'the selection glow stays understated')
+assert.equal(celloHalo.userData.selectionGlow.visible, false, 'a playing but unselected section does not glow')
+glowFrames({ selected: new Set(), pending: new Map() })
+assert.equal(selectionGlow.visible, false, 'the glow clears when the selection moves away')
 const settle = () => { for (let i = 0; i < 12; i++) world.update(8, new Set()) }
 for (const [side, hand] of [['left', leftHand], ['right', rightHand]]) {
   for (const [direction, axis, sign] of [['up', 'y', 1], ['down', 'y', -1], ['left', 'x', -1], ['right', 'x', 1]]) {

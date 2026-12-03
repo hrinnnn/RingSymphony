@@ -685,13 +685,39 @@ export function createWorld(canvas, laneCanvas) {
     chamber.add(person)
     return person
   })
+  // A selected section already gets a brighter, larger ring, but from the podium that reads
+  // much like a section that is merely playing. A soft pool of warm light under the selection
+  // makes it distinct without a hard second outline competing with the ring.
+  const selectionGlowMap = texture((g, w, h) => {
+    const c = w / 2
+    // A ring-shaped soft glow drawn as closely spaced thin strokes: it fades in from just
+    // outside the solid ring and dissolves before it reaches the neighbouring players.
+    for (let i = 0; i < 48; i += 1) {
+      const t = i / 47
+      const radius = w * (0.30 + 0.14 * t)
+      g.globalAlpha = 0.16 * Math.sin(Math.PI * t) ** 1.2
+      g.strokeStyle = "#fff1cd"
+      g.lineWidth = 1.5
+      g.beginPath()
+      g.arc(c, c, radius, 0, Math.PI * 2)
+      g.stroke()
+    }
+    g.globalAlpha = 1
+  }, 128, 128)
   const halos = [...players, ...chamberPlayers].map((person) => {
     const color = SECTION_COLOR[person.userData.part]
     const disc = mesh(scene, new THREE.CircleGeometry(0.5, 40), glow(color, 0), person.position.x, person.position.y + 0.026, person.position.z + 0.17)
     disc.rotation.x = -Math.PI / 2; disc.castShadow = false; disc.receiveShadow = false
     const ring = mesh(disc, new THREE.RingGeometry(0.5, 0.58, 48), glow(0xffffff, 0))
     ring.castShadow = false; ring.receiveShadow = false
-    disc.userData = { halo: true, part: null, of: person.userData.part, chamber: person.parent === chamber, ring }
+    const selectionGlow = mesh(disc, new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({
+      map: selectionGlowMap, transparent: true, opacity: 0, depthWrite: false,
+      side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false,
+    }), 0, 0, 0.001)
+    selectionGlow.castShadow = false; selectionGlow.receiveShadow = false
+    selectionGlow.renderOrder = 2
+    selectionGlow.visible = false
+    disc.userData = { halo: true, part: null, of: person.userData.part, chamber: person.parent === chamber, ring, selectionGlow }
     disc.visible = !disc.userData.chamber
     disc.renderOrder = 1
     return disc
@@ -1089,6 +1115,12 @@ export function createWorld(canvas, laneCanvas) {
         ring.opacity = Math.max(entrance, pointing ? 1 : selected || pending || prompted ? 0.8 : soloing ? 0.42 : restingRing)
       }
       disc.scale.setScalar(pointing ? 1.27 : pending || selected ? 1.19 : playing.has(part) ? 1 + pulse * 0.08 : 1)
+      // One slow breath, well under the ring's brightness, so a selection is noticed at a
+      // glance but never pulls focus from the musicians themselves.
+      const selectionGlow = disc.userData.selectionGlow
+      const glowTarget = selected ? 0.5 + 0.08 * Math.sin(t * 1.6) : 0
+      selectionGlow.material.opacity = THREE.MathUtils.lerp(selectionGlow.material.opacity, glowTarget, 0.12)
+      selectionGlow.visible = selectionGlow.material.opacity > 0.01
     })
     for (let i = notes.length - 1; i >= 0; i--) {
       const note = notes[i], data = note.userData
