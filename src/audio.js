@@ -317,9 +317,28 @@ export function freeMix() {
   return freeSession?.run
 }
 
-export function queueFreeSections(list, open) {
+export function queueFreeSections(list, open, immediate = false) {
   const run = freeSession?.run
   if (!run) return []
+  if (!open && immediate) {
+    const time = Tone.immediate()
+    return list.filter(part => {
+      if (!run.open.has(part) && !run.pending.has(part)) return false
+      run.pending.delete(part)
+      run.open.delete(part)
+      if (run.soloPlan?.part === part) run.soloPlan = null
+      const wasSolo = run.solo === part
+      if (wasSolo) run.solo = null
+      parts.gates[part].gain.cancelScheduledValues(time)
+      matchSectionGain(run, part, time, 0.05)
+      const instrument = run.voices[part]
+      if (typeof instrument.releaseAll === "function") instrument.releaseAll(time)
+      else instrument.triggerRelease(time)
+      run.sounding[part].clear()
+      if (wasSolo) for (const other of run.open) matchSectionGain(run, other, time)
+      return true
+    })
+  }
   const beat = nextGridBeat(1)
   if (beat >= FREE_SCORE.endBeat) return []
   return list.filter((part) => {

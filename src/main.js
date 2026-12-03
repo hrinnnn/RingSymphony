@@ -1,4 +1,4 @@
-import { currentDynamics, endFree, freeMix, partLevels, playFree, queueFreeSections, queueFreeSolo, setDynamics, setFreeExpression, setFreeSectionDynamics, setPart, setTempo, songSeconds, startFree, startLevel, startPiece, stopLevel, transportBeats } from "./audio.js"
+import { currentDynamics, freeMix, partLevels, playFree, queueFreeSections, queueFreeSolo, setDynamics, setFreeExpression, setFreeSectionDynamics, setPart, setTempo, songSeconds, startFree, startLevel, startPiece, stopLevel, transportBeats } from "./audio.js"
 import { buildChart, STUDIES } from "./chart.js"
 import { createMixerHud } from "./hud.js"
 import { createConductor, FREE_BARS, FREE_BPM, FREE_METER, FREE_SCORE } from "./free-music.js"
@@ -97,11 +97,13 @@ const conductor = createConductor()
 let ending = false
 let freeReady = false
 let freePlaying = false
-// Keep command targets until the user explicitly changes the selection.
+// Keep command targets through entry/stop so the next volume or cutoff command
+// still addresses the players the user selected.
 const freeSelection = new Set()
 const freeAims = { left: null, right: null }
 const ringLassos = { left: null, right: null }
 const releasedLassos = { left: null, right: null }
+const freeCommands = { left: {}, right: {} }
 let swingEar = null
 let lastStudy = STUDIES[0]
 // A ring gesture reaches the page a little after it happened; keep a cue open that long past its Good window.
@@ -359,6 +361,7 @@ function scoreBeat(found, hand, kind, at, reason) {
 const palmQuietUntil = { left: -Infinity, right: -Infinity }
 function resetHandInput() {
   palmQuietUntil.left = palmQuietUntil.right = -Infinity
+  for (const hand of FREE_HANDS) freeCommands[hand] = {}
   ring.resetGestureState?.()
 }
 
@@ -507,6 +510,7 @@ function freeRingButton(event) {
   const at = ringEventAt(event)
   if (action === "down") {
     if (pointer || ringLasso) return
+    freeCommands[hand] = {}
     sampleFreeAim()
     if (!freeAims[hand] || freeAims[hand].stale) {
       toast(cameraPositionActive() ? "先把这只手放进摄像头画面，再按住按钮圈选" : "请在顶栏「摄像头」中开启定位，再按住指环按钮圈选；也可用鼠标圈选")
@@ -554,9 +558,27 @@ function freeRingButton(event) {
     }
     return
   }
-  if (matchesLasso(releasedLasso, event) && releasedLasso.moved && at - releasedLasso.until < 0.35) return
+  if (matchesLasso(releasedLasso, event) && releasedLasso.moved) return
   if (action === "long") freeStop(hand)
   if (action === "double" && hand === "left" && freeSelection.size === 1) freeSolo()
+}
+
+function freeStopGesture(event) {
+  if (!freePlaying) return
+  // A selection edit is not committed until release. A fist from the other
+  // hand must not act on the old group while that edit is in progress.
+  if (pointer?.trail || FREE_HANDS.some(hand => ringLassos[hand])) return
+  const command = freeCommands[event.hand]
+  if (!command) return
+  const at = ringEventAt(event)
+  if (FREE_HANDS.some(hand => {
+    const released = releasedLassos[hand]
+    return released && at >= released.from && at <= released.until
+  })) return
+  if (at <= (command.stoppedUntil ?? -Infinity)) return
+  if (freeStop(event.hand)) {
+    freeCommands[event.hand] = { stoppedUntil: performance.now() / 1000 + 1 }
+  }
 }
 
 function onRing(event) {
@@ -579,8 +601,12 @@ function onRing(event) {
       const at = ringEventAt(event)
       if (at >= releasedLasso.from && at <= releasedLasso.until) return
     }
-    // Free selection is committed by releasing the button after outlining a region.
+    // A fist stops directly. Circles only select while the ring button is held.
     if (event.type === "circle") return
+    if (event.type === "fist") return freeStopGesture(event)
+    const command = freeCommands[event.hand]
+    const at = ringEventAt(event)
+    if (at <= (command?.stoppedUntil ?? -Infinity)) return
     if (event.type === "beat") {
       const strokeAt = performance.now() / 1000 - event.age
       const heard = swingEar.hear(strokeAt, event.peakSpeed)
@@ -589,13 +615,16 @@ function onRing(event) {
       freeBeat(event.dir || "down", event.hand, strokeAt, event)
       return
     }
-    if (event.type === "fist") return freeStop(event.hand)
     if (event.type === "strike") {
+      // The stop motion also produces acceleration impulses. They must not
+      // cancel the stop or restart the selected voices.
+      if (FREE_HANDS.some(hand => at <= (freeCommands[hand].stoppedUntil ?? -Infinity))) return
       sampleFreeAim()
       if (!freeSelection.size) {
         const target = aimedSection(event.hand)
         if (target) freeSelection.add(target)
-        // A visible cursor outside the musicians must not accidentally start the whole ensemble.
+        // Missing camera tracking or a cursor outside the players is not an
+        // instruction to start the whole ensemble.
         else return
       }
       freeStart(event.hand)
@@ -1004,20 +1033,23 @@ function freeStart(hand = "left") {
 }
 
 function freeStop(hand = "left") {
-  if (!freePlaying || ending) return
-  if (freeSelection.size) {
-    const changed = queueFreeSections([...freeSelection], false)
-    if (changed.length) {
-      world.pose(hand, "fist")
-      toast(`${names(changed)} · 下一拍停止`)
-      recordFreeAction("sections-stop", { hand, parts: changed })
-    }
-    return
+  if (!freePlaying || ending) return false
+  // Muting even the last section keeps the score's clock alive. A later entry
+  // joins the current bar rather than creating a fresh performance at bar one.
+  const list = [...freeSelection]
+  // Selection can be cleared or toggled independently of the motion events.
+  // An empty target must never expand a local cutoff to the entire ensemble.
+  if (!list.length) {
+    recordFreeAction("sections-stop-ignored", { hand, reason: "no-selection" })
+    return false
   }
-  ending = true
-  recordFreeAction("performance-stop", { hand })
-  world.pose(hand, "fist")
-  endFree()
+  const changed = queueFreeSections(list, false, true)
+  if (changed.length) {
+    world.pose(hand, "fist")
+    toast(`${names(changed)} · 停止`)
+    recordFreeAction("sections-stop", { hand, parts: changed })
+  }
+  return changed.length > 0
 }
 
 function freeSolo() {
@@ -1048,7 +1080,8 @@ function freeNudge(direction, hand = "left") {
 function freeBeat(direction, hand = "right", at = performance.now() / 1000, stroke) {
   if (!freeReady || ending) return
   world.pose(hand, "beat", direction || "down")
-  // Sensor beats control timing; pointing starts the selected players.
+  // Ring beats carry timing/expression only; the forward-point command starts
+  // the selected players. Keyboard beats retain their explicit start shortcut.
   if (!freePlaying && !stroke) freeStart(hand)
   if (!freePlaying) return
   const tap = conductor.tap(at)
