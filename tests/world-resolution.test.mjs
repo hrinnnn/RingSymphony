@@ -6,6 +6,7 @@ import { createRenderBatches } from '../src/render-batches.js'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { laneLayout, beatFlight, beatLanding, stageHalfFovTangent } from '../src/lane.js'
+import { QUALITY } from '../src/settings.js'
 
 const noop = () => {}
 let appliedRatio
@@ -51,10 +52,33 @@ console.log('WebGL backing-store resolution matches the display pixel ratio')
 globalThis.window = { devicePixelRatio: 2 }
 const world = createWorld(canvas(), laneCanvas())
 assert.equal(appliedRatio, 2, 'defaults to 高清 (2x)')
-for (const [cap, expected] of [[1.25, 1.25], [1.5, 1.5], [2, 2], [3, 2], [0.5, 1]]) {
+for (const [cap, expected] of [[0.75, 0.75], [1, 1], [2, 2], [3, 2], [0.25, 0.5]]) {
   world.setQuality(cap)
   assert.equal(appliedRatio, expected, `quality cap ${cap} -> ${expected}x at dpr 2`)
 }
 world.setQuality(Number.NaN)
-assert.equal(appliedRatio, 1, 'invalid quality leaves the current (clamped 1x) ratio in place')
-console.log('Quality presets apply live and stay within 1x..2x')
+assert.equal(appliedRatio, 0.5, 'invalid quality leaves the current ratio in place')
+
+// Keep a full-size stage within budget without changing its layout or hit areas.
+let width = 1600, height = 950
+const stage = createWorld({ getBoundingClientRect: () => ({ width, height, left: 0, top: 0 }) }, laneCanvas())
+stage.resize()
+const positions = stage.screenPositions()
+for (const dpr of [1, 1.5, 2]) {
+  globalThis.window.devicePixelRatio = dpr
+  for (const preset of [QUALITY.balanced, QUALITY.performance]) {
+    stage.setQuality(preset.cap, preset.maxPixels)
+    assert.ok(width * height * appliedRatio ** 2 <= preset.maxPixels + 1e-6, 'preset limits total rendered pixels')
+    assert.ok(appliedRatio <= preset.cap && appliedRatio <= dpr)
+    assert.deepEqual(stage.screenPositions(), positions, 'quality does not move CSS hit areas')
+  }
+}
+width = 3840; height = 2160; stage.resize()
+assert.ok(width * height * appliedRatio ** 2 <= QUALITY.performance.maxPixels + 1e-6, 'resize preserves the pixel budget')
+width = 800; height = 500; stage.resize()
+assert.equal(appliedRatio, QUALITY.performance.cap, 'smaller windows recover the chosen pixel density')
+globalThis.window.devicePixelRatio = 1; stage.resize()
+assert.equal(appliedRatio, QUALITY.performance.cap, 'resize refreshes display pixel density')
+stage.setQuality(QUALITY.high.cap, QUALITY.high.maxPixels)
+assert.equal(appliedRatio, 1, 'switching to high restores native density')
+console.log('Quality switching and resize respect pixel budgets and preserve stage layout')

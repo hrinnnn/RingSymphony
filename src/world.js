@@ -534,11 +534,19 @@ function bands(g, w, h, stops) {
 export function createWorld(canvas, laneCanvas) {
   paper = scoreMap()
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-  // The ratio is a quality knob (see src/settings.js): higher renders more pixels and looks
-  // sharper, lower is cheaper to fill. Capped at 2x so a 3x phone does not over-render.
+  // Lower presets also limit total pixels, so a large stage stays within budget.
+  // CSS dimensions still drive projection, picking and the hand/beat layout.
   let qualityCap = 2
-  function applyQuality() {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, qualityCap))
+  let qualityMaxPixels = Infinity
+  let appliedRatio = null
+  function applyQuality(rect = canvas.getBoundingClientRect()) {
+    const area = rect.width * rect.height
+    const budgetRatio = area > 0 ? Math.sqrt(qualityMaxPixels / area) : Infinity
+    const ratio = Math.min(window.devicePixelRatio || 1, qualityCap, budgetRatio)
+    if (ratio !== appliedRatio) {
+      renderer.setPixelRatio(ratio)
+      appliedRatio = ratio
+    }
   }
   applyQuality()
   renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -958,6 +966,7 @@ export function createWorld(canvas, laneCanvas) {
     if (!rect.width || !rect.height) return
     viewport = { width: rect.width, height: rect.height }
     projectedPositions = null
+    applyQuality(rect)
     renderer.setSize(rect.width, rect.height, false)
     camera.aspect = rect.width / rect.height
     // Keep the full orchestra in portrait layouts too.
@@ -1348,11 +1357,11 @@ export function createWorld(canvas, laneCanvas) {
     return best
   }
   const renderStats = () => ({ ...renderer.info?.render, pixelRatio: renderer.getPixelRatio?.() })
-  // `cap` is an upper bound on the pixel ratio, e.g. 2 (高清), 1.5 (均衡), 1.25 (流畅).
-  function setQuality(cap) {
+  function setQuality(cap, maxPixels = Infinity) {
     const next = Number(cap)
     if (!Number.isFinite(next)) return
-    qualityCap = Math.max(1, Math.min(2, next))
+    qualityCap = Math.max(0.5, Math.min(2, next))
+    qualityMaxPixels = Number.isFinite(maxPixels) && maxPixels > 0 ? maxPixels : Infinity
     applyQuality()
   }
   return { resize, update, emit, note, sectionAt, pose, pick, reset, setLevelHands, syncBeats, screenPositions, showChamber, players, renderStats, setQuality }

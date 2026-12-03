@@ -3,12 +3,12 @@ const QUALITY_KEY = "ringsymphony.quality"
 const LIMIT = 400
 const STEP = 5
 
-// Render quality presets. `cap` is the upper bound on the WebGL pixel ratio, so the
-// scene never renders above 2x (fill rate) but can be traded down on slow GPUs.
+// Cap both pixel density and total stage pixels. Large windows must also get
+// cheaper in the lower presets, even on displays whose pixel ratio is only 1.
 export const QUALITY = {
-  high: { label: "高清", cap: 2 },
-  balanced: { label: "均衡", cap: 1.5 },
-  performance: { label: "流畅", cap: 1.25 },
+  high: { label: "高清", cap: 2, maxPixels: Infinity },
+  balanced: { label: "均衡", cap: 1, maxPixels: 1280 * 720 },
+  performance: { label: "流畅", cap: 0.75, maxPixels: 960 * 600 },
 }
 export const DEFAULT_QUALITY = "high"
 
@@ -87,7 +87,7 @@ export function createSettings({ button, panel, storage = globalThis.localStorag
     if (!(name in QUALITY)) return
     quality = name
     try { storage?.setItem(QUALITY_KEY, quality) } catch { /* storage can be unavailable; the value then lasts for the session */ }
-    onQuality(QUALITY[quality].cap)
+    onQuality(QUALITY[quality].cap, QUALITY[quality].maxPixels)
     render()
   }
   function toggle(next) {

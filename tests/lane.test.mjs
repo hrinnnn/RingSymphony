@@ -1,7 +1,29 @@
 import assert from "node:assert/strict"
 import { beatFlight, beatLanding, createLane, laneLayout } from "../src/lane.js"
+import { QUALITY } from "../src/settings.js"
 
 globalThis.window = { devicePixelRatio: 1 }
+
+// Animated judgement textures must get cheaper along with the stage, including
+// after resize and returning from a hidden game screen.
+{
+  let width = 1600, height = 950
+  const canvas = { getContext: () => ({}), getBoundingClientRect: () => ({ width, height }) }
+  const lane = createLane(canvas)
+  globalThis.window.devicePixelRatio = 1.5
+  for (const preset of [QUALITY.balanced, QUALITY.performance]) {
+    lane.setQuality(preset.cap, preset.maxPixels)
+    assert.ok(canvas.width * canvas.height <= preset.maxPixels, 'effects respect the preset budget')
+  }
+  width = 3840; height = 2160; lane.resize()
+  assert.ok(canvas.width * canvas.height <= QUALITY.performance.maxPixels, 'large effects stay within budget')
+  width = 0; height = 0
+  lane.setQuality(QUALITY.high.cap, QUALITY.high.maxPixels)
+  width = 1600; height = 950; lane.resize()
+  assert.equal(canvas.width, 2400, 'visible effects restore high quality after a hidden resize')
+  assert.equal(canvas.height, 1425)
+  globalThis.window.devicePixelRatio = 1
+}
 
 function render(width, height, cues, now = 0, results = []) {
   const calls = []

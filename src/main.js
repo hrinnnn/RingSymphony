@@ -53,7 +53,10 @@ let capturedRun = null
 const laneCanvas = document.querySelector("#lane")
 const world = createWorld(view, laneCanvas)
 const lane = createLane(laneCanvas)
-const settings = createSettings({ button: document.querySelector("#settings-btn"), panel: document.querySelector("#settings-panel"), onQuality: (cap) => world.setQuality(cap) })
+const settings = createSettings({ button: document.querySelector("#settings-btn"), panel: document.querySelector("#settings-panel"), onQuality: (cap, maxPixels) => {
+  world.setQuality(cap, maxPixels)
+  lane.setQuality(cap, maxPixels)
+} })
 const beatDots = [...document.querySelectorAll(".beat-dot")]
 const progressEl = document.querySelector("#progress-fill")
 const cueHintEl = document.querySelector("#cue-hint")

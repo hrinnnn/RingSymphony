@@ -56,6 +56,8 @@ export function createLane(canvas) {
   let width = 0
   let height = 0
   let ratio = 1
+  let qualityCap = 2
+  let qualityMaxPixels = Infinity
   let radius = 0
   let landings = null
   const fx = []
@@ -64,11 +66,12 @@ export function createLane(canvas) {
   function resize() {
     const rect = canvas.getBoundingClientRect()
     if (!rect.width || !rect.height) return
-    ratio = Math.min(window.devicePixelRatio || 1, 2)
+    ratio = Math.min(window.devicePixelRatio || 1, qualityCap,
+      Math.sqrt(qualityMaxPixels / (rect.width * rect.height)))
     width = rect.width
     height = rect.height
-    canvas.width = Math.round(width * ratio)
-    canvas.height = Math.round(height * ratio)
+    canvas.width = Math.max(1, Math.floor(width * ratio))
+    canvas.height = Math.max(1, Math.floor(height * ratio))
     canvas.laneRevision = (canvas.laneRevision ?? 0) + 1
     blank = false
     radius = laneLayout(width, height).r * 0.62
@@ -76,6 +79,16 @@ export function createLane(canvas) {
   }
 
   function reset() { fx.length = 0 }
+
+  // This hidden canvas is uploaded as a stage texture during each judgement
+  // animation, so it must share the stage's budget instead of staying at full DPR.
+  function setQuality(cap, maxPixels = Infinity) {
+    const next = Number(cap)
+    if (!Number.isFinite(next)) return
+    qualityCap = Math.max(0.5, Math.min(2, next))
+    qualityMaxPixels = Number.isFinite(maxPixels) && maxPixels > 0 ? maxPixels : Infinity
+    resize()
+  }
 
   function text(value, x, y, size, color, weight = 600, spacing = 0, outline = null, shadow = 0) {
     g.font = `${weight} ${size}px ${FONT}`
@@ -170,5 +183,5 @@ export function createLane(canvas) {
     }
   }
 
-  return { resize, reset, update: frame, hit }
+  return { resize, reset, setQuality, update: frame, hit }
 }
