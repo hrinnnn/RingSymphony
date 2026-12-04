@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import math
+import platform
 import re
 import struct
 import time
@@ -25,6 +26,7 @@ SIX_AXES = struct.Struct("<6h")
 ACC_SCALE = 9.80665 / 2048
 GYR_SCALE = math.pi / 180 / 16.4
 DEFAULT_ADDRESSES = ("F3:9A:8D:93:6C:CC", "EC:82:B5:45:3E:1A")
+DEFAULT_NAMES = ("Ringo6CCC", "Ringo3E1A")
 BUTTONS = (
     ("down", "按下"), ("up", "松开"), ("click", "单击"),
     ("long", "长按"), ("double", "双击"),
@@ -191,14 +193,49 @@ async def connect_ring(bridge, ring, device):
             LOG.info("%s disconnected", ring.name)
 
 
-async def run(port, prefix, addresses):
+async def scan_rings():
     from bleak import BleakScanner
+
+    # CoreBluetooth uses local UUIDs rather than MAC addresses. macOS 12.0–12.2
+    # also requires a nonempty service filter for command-line scanning.
+    options = {"service_uuids": [SERVICE]} if platform.system() == "Darwin" else {}
+    return await BleakScanner.discover(timeout=3, return_adv=True, **options)
+
+
+def resolve_named_devices(candidates, pinned):
+    """Resolve exact advertised names once, then retain UUIDs across reconnects."""
+    groups = {name: {} for name in pinned}
+    for device, adv in candidates.values():
+        name = (adv.local_name or device.name or "").casefold()
+        if name in groups:
+            groups[name][device.address.casefold()] = (device, adv)
+    allowed = {}
+    for name, devices in groups.items():
+        if pinned[name] is None:
+            if len(devices) > 1:
+                LOG.warning("Multiple rings named %s; use --scan and --addresses UUID to select one", name)
+                continue
+            if devices:
+                pinned[name] = next(iter(devices))
+                LOG.info("Resolved %s: %s", name, pinned[name])
+        # A connected ring may no longer advertise its name; its pinned UUID
+        # remains authoritative even after a manual reconnect.
+        for device, adv in candidates.values():
+            if device.address.casefold() == pinned[name]:
+                allowed[pinned[name]] = (device, adv)
+    return allowed
+
+
+async def run(port, prefix, addresses, *, names=()):
     from websockets.asyncio.server import serve
 
     bridge = Bridge()
     selected = {address.casefold(): address for address in addresses}
+    pinned = {name.casefold(): None for name in names}
     if selected:
         LOG.info('Allowed rings: %s', ', '.join(selected.values()))
+    if pinned:
+        LOG.info('Allowed ring names (macOS): %s', ', '.join(names))
     tasks = {}
     async with serve(bridge.handle, "127.0.0.1", port, origins=[None, LOCAL_ORIGIN]):
         LOG.info("ws://127.0.0.1:%s", port)
@@ -217,18 +254,20 @@ async def run(port, prefix, addresses):
                     bridge.publish(bridge.status())
                     LOG.info('Reconnecting rings: restarting BLE scan')
                 tasks = {key: task for key, task in tasks.items() if not task.done()}
-                if len(tasks) < (len(selected) or 2):
+                if len(tasks) < (len(selected) or len(pinned) or 2):
                     try:
-                        candidates = await BleakScanner.discover(timeout=3, return_adv=True)
+                        candidates = await scan_rings()
                     except Exception as error:
                         LOG.warning("BLE scan: %s", error)
                         candidates = {}
+                    if pinned:
+                        candidates = resolve_named_devices(candidates, pinned)
                     for device, adv in candidates.values():
                         key = device.address.casefold()
                         name = adv.local_name or device.name or ""
                         if key in tasks or (selected and key not in selected):
                             continue
-                        if not selected and key not in bridge.rings and not name.casefold().startswith(prefix.casefold()):
+                        if not selected and not pinned and key not in bridge.rings and not name.casefold().startswith(prefix.casefold()):
                             continue
                         if key not in bridge.rings and len(bridge.rings) >= 2:
                             continue
@@ -248,17 +287,40 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--prefix", default="Ringo")
-    parser.add_argument("--addresses", nargs="+", default=DEFAULT_ADDRESSES, metavar="ADDRESS",
-                        help="allowed device addresses (default: " + ", ".join(DEFAULT_ADDRESSES) + ")")
+    parser.add_argument("--addresses", nargs="+", metavar="ADDRESS",
+                        help="allowed MAC addresses or macOS UUIDs (overrides default ring selection)")
+    parser.add_argument("--scan", action="store_true", help="list nearby BLE names and MAC addresses / macOS UUIDs, then exit")
     args = parser.parse_args()
-    addresses = [address.strip() for entry in args.addresses for address in entry.split(",") if address.strip()]
+    macos = platform.system() == "Darwin"
+    defaults = () if macos else DEFAULT_ADDRESSES
+    addresses = [address.strip() for entry in (args.addresses if args.addresses is not None else defaults)
+                 for address in entry.split(",") if address.strip()]
+    if args.addresses is not None and not addresses:
+        parser.error("--addresses requires at least one nonempty address or UUID")
     if len(set(address.casefold() for address in addresses)) > 2:
         parser.error("--addresses accepts at most two devices")
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if macos:
+        LOG.info("macOS: allow Bluetooth access for your terminal in System Settings → Privacy & Security → Bluetooth")
+        if args.addresses and any(re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", address) for address in addresses):
+            parser.error("macOS requires local device UUIDs, not MAC addresses; run npm run ring -- --scan")
+
+    async def scan_and_print():
+        candidates = await scan_rings()
+        for device, adv in candidates.values():
+            print(f"{adv.local_name or device.name or '(unnamed)'}\t{device.address}")
+        if not candidates:
+            LOG.info("No BLE devices found; check Bluetooth permissions, ring power and other connected apps")
+
     try:
-        asyncio.run(run(args.port, args.prefix, addresses))
+        if args.scan:
+            asyncio.run(scan_and_print())
+        elif macos and args.addresses is None:
+            asyncio.run(run(args.port, args.prefix, addresses, names=DEFAULT_NAMES))
+        else:
+            asyncio.run(run(args.port, args.prefix, addresses))
     except KeyboardInterrupt:
         pass
     except OSError as error:

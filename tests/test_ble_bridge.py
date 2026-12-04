@@ -6,11 +6,11 @@ import shutil
 import struct
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from bridge.ble_bridge import (
-    ACC_SCALE, BUTTONS, DEFAULT_ADDRESSES, GYR_SCALE, IMU_START, IMU_STOP, LOCAL_ORIGIN, NORMAL_NOTIFICATIONS,
-    RX, SERVICE, TX, Bridge, RingStream, connect_ring, decode_notification, main, run,
+    ACC_SCALE, BUTTONS, DEFAULT_ADDRESSES, DEFAULT_NAMES, GYR_SCALE, IMU_START, IMU_STOP, LOCAL_ORIGIN, NORMAL_NOTIFICATIONS,
+    RX, SERVICE, TX, Bridge, RingStream, connect_ring, decode_notification, main, resolve_named_devices, run, scan_rings,
 )
 
 from websockets.asyncio.client import connect
@@ -32,9 +32,67 @@ class DecodeTests(unittest.TestCase):
         received = []
         async def capture_run(port, prefix, addresses):
             received.extend(addresses)
-        with patch('sys.argv', ['ble_bridge.py']), patch('bridge.ble_bridge.run', capture_run):
+        with patch('sys.argv', ['ble_bridge.py']), patch('bridge.ble_bridge.run', capture_run), \
+                patch('bridge.ble_bridge.platform.system', return_value='Windows'):
             main()
         self.assertEqual(received, ['F3:9A:8D:93:6C:CC', 'EC:82:B5:45:3E:1A'])
+
+    def test_macos_defaults_use_exact_names_but_explicit_uuids_override_them(self):
+        received = []
+        async def capture_run(port, prefix, addresses, *, names=()):
+            received.append((addresses, names))
+        uuid = '243E23AE-4A99-406C-B317-18F1BD7B4CBE'
+        with patch('bridge.ble_bridge.platform.system', return_value='Darwin'), \
+                patch('bridge.ble_bridge.run', capture_run):
+            with patch('sys.argv', ['ble_bridge.py']):
+                main()
+            with patch('sys.argv', ['ble_bridge.py', '--addresses', uuid]):
+                main()
+            with patch('sys.argv', ['ble_bridge.py', '--addresses', DEFAULT_ADDRESSES[0]]):
+                with self.assertRaises(SystemExit) as error:
+                    main()
+                self.assertEqual(error.exception.code, 2)
+        self.assertEqual(received, [([], DEFAULT_NAMES), ([uuid], ())])
+
+    def test_empty_address_override_cannot_enable_unrestricted_scanning(self):
+        with patch('sys.argv', ['ble_bridge.py', '--addresses', ',']), self.assertRaises(SystemExit):
+            main()
+
+    def test_macos_scan_cli_prints_local_uuid_without_starting_bridge(self):
+        uuid = '243E23AE-4A99-406C-B317-18F1BD7B4CBE'
+        found = {uuid: (types.SimpleNamespace(address=uuid, name='cached'),
+                        types.SimpleNamespace(local_name='Ringo6CCC'))}
+        with patch('bridge.ble_bridge.platform.system', return_value='Darwin'), \
+                patch('sys.argv', ['ble_bridge.py', '--scan']), \
+                patch('bridge.ble_bridge.scan_rings', AsyncMock(return_value=found)), \
+                patch('bridge.ble_bridge.run') as bridge_run, patch('builtins.print') as output:
+            main()
+        output.assert_called_once_with(f'Ringo6CCC\t{uuid}')
+        bridge_run.assert_not_called()
+
+    def test_macos_name_resolution_rejects_ambiguity_and_pins_uuid(self):
+        def candidates(rows):
+            return {address: (types.SimpleNamespace(address=address, name=name),
+                              types.SimpleNamespace(local_name=advertised))
+                    for address, name, advertised in rows}
+        pinned = {name.casefold(): None for name in DEFAULT_NAMES}
+        rings = candidates([
+            ('uuid-a', 'cached name', 'Ringo6CCC'),
+            ('uuid-b', 'Ringo3E1A', None),
+            ('uuid-x', 'Ringo6CCC extra', None),
+            ('uuid-y', 'Other6CCC', None),
+        ])
+        self.assertEqual(set(resolve_named_devices(rings, pinned)), {'uuid-a', 'uuid-b'})
+        # The original UUID survives a lost/changed name and cannot be replaced
+        # by another device advertising the same name on a later scan.
+        changed = candidates([('uuid-a', None, None), ('uuid-c', 'Ringo6CCC', None)])
+        self.assertEqual(set(resolve_named_devices(changed, pinned)), {'uuid-a'})
+        pinned = {name.casefold(): None for name in DEFAULT_NAMES}
+        ambiguous = candidates([('uuid-a', 'Ringo6CCC', None), ('uuid-c', 'Ringo6CCC', None),
+                                ('uuid-b', 'Ringo3E1A', None)])
+        with self.assertLogs('ring-ble', level='WARNING'):
+            self.assertEqual(set(resolve_named_devices(ambiguous, pinned)), {'uuid-b'})
+        self.assertIsNone(pinned['ringo6ccc'])
 
     def test_commands_and_raw(self):
         self.assertEqual(NORMAL_NOTIFICATIONS.hex(), "2c0000")
@@ -98,6 +156,51 @@ class DecodeTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_macos_scan_uses_nus_service_filter(self):
+        uuid = '243E23AE-4A99-406C-B317-18F1BD7B4CBE'
+        class Scanner:
+            @staticmethod
+            async def discover(**options):
+                self.assertEqual(options, {'timeout': 3, 'return_adv': True, 'service_uuids': [SERVICE]})
+                return {uuid: (types.SimpleNamespace(address=uuid, name='Ringo6CCC'),
+                               types.SimpleNamespace(local_name='Ringo6CCC'))}
+        with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
+                patch('bridge.ble_bridge.platform.system', return_value='Darwin'):
+            self.assertIn(uuid, await scan_rings())
+
+    async def test_macos_named_rings_reconnect_without_switching_to_another_uuid(self):
+        scans, attempts = [], []
+        reconnected = asyncio.Event()
+        class Scanner:
+            @staticmethod
+            async def discover(**options):
+                self.assertEqual(options['service_uuids'], [SERVICE])
+                scans.append(True)
+                rows = [('uuid-a', 'Ringo6CCC'), ('uuid-b', 'Ringo3E1A'), ('uuid-x', 'RingoOther')]
+                if len(scans) > 1:
+                    rows += [('uuid-c', 'Ringo6CCC')]
+                return {address: (types.SimpleNamespace(address=address, name=name),
+                                  types.SimpleNamespace(local_name=name)) for address, name in rows}
+        async def connection(bridge, ring, device):
+            self.assertEqual(ring.address, device.address)
+            attempts.append(ring.address)
+            ring.connected = True
+            if len(attempts) == 2:
+                bridge.reconnect_requested.set()
+            if len(attempts) == 4:
+                reconnected.set()
+            await asyncio.Future()
+        with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
+                patch('bridge.ble_bridge.platform.system', return_value='Darwin'), \
+                patch('bridge.ble_bridge.connect_ring', connection):
+            task = asyncio.create_task(run(0, 'Ringo', [], names=DEFAULT_NAMES))
+            try:
+                await asyncio.wait_for(reconnected.wait(), 4)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(attempts, ['uuid-a', 'uuid-b', 'uuid-a', 'uuid-b'])
+
     async def test_address_allowlist_ignores_other_rings_and_matching_names(self):
         devices = [types.SimpleNamespace(address=address, name='Ringo6CCC') for address in
                    ['00:00:00:00:6C:CC', DEFAULT_ADDRESSES[0].lower(), '00:00:00:00:3E:1A', DEFAULT_ADDRESSES[1]]]
@@ -235,13 +338,13 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for game input integration")
     async def test_ble_notifications_reach_real_game_input(self):
         bridge = Bridge()
-        ring = RingStream("A", "Ringo Right", connected=True)
-        bridge.rings['a'] = ring
+        ring = RingStream("243E23AE-4A99-406C-B317-18F1BD7B4CBE", "Ringo Right", connected=True)
+        bridge.rings[ring.address.casefold()] = ring
         async with serve(bridge.handle, "127.0.0.1", 0, origins=[None, LOCAL_ORIGIN]) as server:
             port = server.sockets[0].getsockname()[1]
             fixture = Path(__file__).parent / 'fixtures' / 'ble-input.mjs'
             process = await asyncio.create_subprocess_exec(shutil.which('node'), str(fixture),
-                f'ws://127.0.0.1:{port}', stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                f'ws://127.0.0.1:{port}', ring.address, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             async def transmit():
                 while not bridge.clients:
                     await asyncio.sleep(0.01)

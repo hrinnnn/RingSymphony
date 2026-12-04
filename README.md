@@ -91,7 +91,40 @@ npm run ring
 npm run ring -- --addresses AA:BB:CC:DD:EE:01 AA:BB:CC:DD:EE:02
 ```
 
-该命令通过 Node 启动器调用 `uv run bridge/ble_bridge.py`，并为 Python 开启 UTF-8 模式，兼容中文用户名下的依赖路径；uv 会准备脚本声明的 Python 依赖，不需要相邻的 `ring` 目录。桥接默认只连接 `Ringo6CCC`（`F3:9A:8D:93:6C:CC`）与 `Ringo3E1A`（`EC:82:B5:45:3E:1A`），按完整蓝牙地址匹配，其他同名或同尾号设备不会接入；断连和手动重连都沿用该名单。需要变更设备时才使用 `--addresses` 显式覆盖名单。指定地址后按完整地址匹配，`--prefix` 不会扩大连接名单。可用 `--port` 修改端口；自定义端口时，在游戏地址追加 `?ring=ws://127.0.0.1:端口`，采集页仍使用默认端口。按 Ctrl+C 结束时会断开戒指。两种桥接不要同时运行，也不要让 Studio 占用同一枚指环。自由模式圈选仍需摄像头提供位置，指环按钮负责开始和结束圈选。
+该命令通过 Node 启动器调用 `uv run bridge/ble_bridge.py`，并为 Python 开启 UTF-8 模式，兼容中文用户名下的依赖路径；uv 会准备脚本声明的 Python 依赖，不需要相邻的 `ring` 目录。
+
+Windows / Linux 默认按完整蓝牙地址匹配 `Ringo6CCC`（`F3:9A:8D:93:6C:CC`）与 `Ringo3E1A`（`EC:82:B5:45:3E:1A`），其他同名或同尾号设备不会接入。Mac 默认按完整名称 `Ringo6CCC`、`Ringo3E1A`（忽略大小写）解析本机 UUID；不会连接其他 `Ringo` 前缀或只有尾号相同的设备。首次扫描中若同一目标名称对应多台设备，会跳过该名称并提示显式指定 UUID。名称识别不能验证硬件身份；需要精确指定时请使用 `--addresses`。本次桥接运行期间，自动重试和网页的手动重连都保留首次解析的 UUID，不会切换到同名设备。
+
+需要变更设备时使用 `--addresses` 显式覆盖默认名单，支持 Windows / Linux 的 MAC 地址或当前 Mac 扫描到的 UUID。指定后只按完整地址 / UUID 匹配，`--prefix` 不会扩大连接名单。可用 `--port` 修改端口；自定义端口时，在游戏地址追加 `?ring=ws://127.0.0.1:端口`，采集页仍使用默认端口。按 Ctrl+C 结束时会断开戒指。两种桥接不要同时运行，也不要让 Studio 占用同一枚指环。自由模式圈选仍需摄像头提供位置，指环按钮负责开始和结束圈选。
+
+##### 在 Mac 上启动
+
+安装 Node.js 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)，将项目复制到 Mac 后，在 `RingSymphony` 目录运行 `npm install`，不要直接沿用 Windows 的 `node_modules` 或 Python 虚拟环境。打开两个终端，分别运行：
+
+```bash
+# 终端一：连接指环，首次使用时允许蓝牙权限
+npm run ring
+```
+
+```bash
+# 终端二：启动网页
+npm run dev
+```
+
+在同一台 Mac 的浏览器中打开终端输出的 `http://localhost:...` 地址。不要使用另一台电脑的局域网地址或线上域名：桥接只接受本地网页来源，网页默认连接的 `127.0.0.1` 也是浏览器所在电脑。
+
+Mac 使用 CoreBluetooth 的本机 UUID，不能直接使用上面的 Windows MAC 地址，也不能照搬另一台 Mac 的 UUID。程序会自动处理默认两枚指环；需要查看 UUID 或连接其他设备时，先停止桥接，再运行：
+
+```bash
+# 扫描并输出设备名称及本机 UUID，然后退出（不连接设备）
+npm run ring -- --scan
+# 将下面的占位符替换为该 Mac 实际扫描到的 UUID，可指定一枚或两枚
+npm run ring -- --addresses <UUID一> <UUID二>
+```
+
+若拒绝过蓝牙权限，在「系统设置 → 隐私与安全性 → 蓝牙」中允许启动命令的终端应用访问，然后重新运行桥接；同时确认系统蓝牙已打开，并关闭其他电脑、Ring Studio 或手机应用对指环的连接。Mac 扫描使用指环的 NUS 服务 UUID 过滤，兼容 macOS 12.0–12.2 的扫描要求。若固件更改了广播服务或名称，默认识别可能无法发现设备，需核对固件。[CoreBluetooth 地址、权限和扫描限制说明](https://bleak.readthedocs.io/en/latest/backends/macos.html)。
+
+Mac 上的 UUID 排序可能与 Windows 不同。首次连接后在「指环」面板核对左右手，必要时点「设为左手 / 右手」；角色与校准保存在该浏览器中。
 
 | 模式 | 单击 | 双击 | 长按 |
 | --- | --- | --- | --- |

@@ -5,7 +5,7 @@ import { createRingInput } from '../../src/ring/input.js'
 const actions = [], hands = []
 const timeout = setTimeout(() => { input.close(); process.exitCode = 1 }, 6000)
 const input = createRingInput({ url: process.argv[2], WebSocketImpl: WebSocket,
-  storage: null, boundHands: { right: 'A' }, onEvent(event) {
+  storage: null, boundHands: { right: process.argv[3] || 'A' }, onEvent(event) {
     if (event.type !== 'button') return
     actions.push(event.action); hands.push(event.hand)
     if (actions.length === 5) {
