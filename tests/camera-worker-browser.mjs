@@ -63,16 +63,17 @@ try {
       }) },
     }) })
     if (!await slow.enable()) throw new Error('Slow-camera fixture failed to start')
-    let acquired = false, disappeared = 0, samples = 0
+    let acquired = false, disappeared = 0, samples = 0, recentered = false
     try {
-      const deadline = performance.now() + 1800
+      const deadline = performance.now() + 3500
       while (performance.now() < deadline) {
+        recentered = slow.updatePointerCentering(true)
         const point = slow.pointer('right')
         if (point) { acquired = true; samples++ }
         else if (acquired) disappeared++
         await new Promise(requestAnimationFrame)
       }
-      return { ...workerStatus, slowCamera: { acquired, disappeared, samples }, recentered: slow.recenterPointers() }
+      return { ...workerStatus, slowCamera: { acquired, disappeared, samples }, recentered }
     } finally { slow.disable() }
   })()` })
   assert.equal(response.result?.exceptionDetails, undefined, JSON.stringify(response.result?.exceptionDetails))
@@ -82,7 +83,7 @@ try {
   assert.ok(response.result.result.value.videoFrames >= 2, 'the fake video stream flows through the tracker')
   assert.equal(response.result.result.value.slowCamera.acquired, true, 'a 220 ms inference result can acquire the pointer')
   assert.equal(response.result.result.value.slowCamera.disappeared, 0, 'the pointer cannot blink between slow video results')
-  assert.equal(response.result.result.value.recentered, 1, 'freshly delivered slow-camera positions can still be centered')
+  assert.equal(response.result.result.value.recentered, true, 'a steady position can be centered with slow inference')
   console.log('Real Chrome + MediaPipe Worker:', response.result.result.value)
 } finally {
   ws?.close(); chrome.kill(); await server.close()

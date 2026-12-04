@@ -8,7 +8,7 @@ import { PART_INFO, PARTS } from '../src/mixer.js'
 import { createGestureLog } from '../src/ring/gesture-log.js'
 import { createRingInput } from '../src/ring/input.js'
 import { GOOD } from '../src/judge.js'
-import { hasLassoArea, lassoParts, pathLength } from '../src/lasso.js'
+import { createCameraLasso, hasLassoArea, lassoParts, pathLength } from '../src/lasso.js'
 import { LOOP_BARS } from '../src/score.js'
 const nodes = new Map()
 const makeNode = () => ({
@@ -75,7 +75,7 @@ globalThis.__controller = {
   partLevels: () => ({}), transportBeats: () => audio.beat ?? 0,
   transportSeconds: () => audio.now, songSeconds: () => audio.now, buildChart, STUDIES, GOOD: .4, PERFECT: .15, createWorld: () => world, createLane: () => lane, createSettings: () => settings, startPiece: async chart => { audio.now = 0; return chart }, buildPieceChart, PIECES,
   startRing: ({ onGesture, onMotion, onPreview, cueDue, cutoffDue: confirmCutoff }) => { assert.equal(onMotion, undefined, 'the game must not subscribe to integrated IMU cursor movement'); ringGesture = onGesture; ringMotion = () => {}; ringPreview = onPreview; ringCueDue = cueDue; cutoffDue = confirmCutoff; return { reportError: error => ringErrors.push(error), clearTiming() {}, openPanel() { panelOpened = true }, input: { live: hand => ringLive.has(hand), snapshot: () => ({ direction: { ready: calibrationReady }, palmCalibration: { ready: palmCalibrationReady, active: palmCalibrationActive } }) } } },
-  createMixerHud: () => ({ update() {} }), hasLassoArea, lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
+  createMixerHud: () => ({ update() {} }), createCameraLasso, hasLassoArea, lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
   // The camera is optional and the controller must work with it absent, which is what these
   // inert stubs represent: a tracker that never has a verdict is the no-camera path.
   createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, get video() { return cameraVideo }, get enabled() { return cameraEnabled } }),
@@ -116,6 +116,7 @@ tick(chart.duration)
 const counts = () => node('#counts').innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
 assert.equal(node('#accuracy').textContent,'100%')
 assert.equal(counts(),'Perfect 36 Good 0 Miss 0')
+assert.match(node('#dynamics-results').innerHTML, /渐强 · PERFECT.*渐弱 · PERFECT/)
 assert.equal(node('#tally').textContent,'3600')
 assert.equal((node('#stars').innerHTML.match(/lit/g) || []).length, 3)
 assert.ok(audio.parts.has('violin') && audio.parts.has('flute'))
@@ -235,6 +236,30 @@ const delayedPalm = ringStudy.cues.find(cue => cue.kind === 'dynamics')
 tick(delayedPalm.time + 0.45)
 gesture('palm', 'left', { dir: delayedPalm.direction, age: 0.45 })
 assert.equal(node('#tally').textContent, '0100', 'a delayed left-ring palm is judged at its original time before the cue expires')
+ringLive.clear()
+
+await node('#retry').handlers.click()
+ringLive.add('left'); ringLive.add('right')
+tick(delayedPalm.time)
+const beforePalm = pageHits.length
+gesture('palm', 'right', { dir: 'down' })
+assert.match(node('#toast').textContent, /方向不符/)
+assert.equal(pageHits.length, beforePalm, 'a wrong direction lets the player retry')
+tick(delayedPalm.time + 0.28)
+gesture('palm', 'right', { dir: 'up' })
+assert.equal(pageHits.at(-1)[0].kind, 'dynamics')
+assert.equal(pageHits.at(-1)[1], 'good', 'the right hand can complete a practice swell after the Perfect window')
+const afterSwell = pageHits.length
+gesture('palm', 'left', { dir: 'up' })
+assert.equal(pageHits.length, afterSwell, 'two hands responding to the same swell score once')
+tick(ringStudy.duration + 1)
+assert.match(node('#dynamics-results').innerHTML, /渐强 · GOOD.*渐弱 · MISS/)
+await node('#retry').handlers.click()
+const descendingPalm = ringStudy.cues.find(cue => cue.kind === 'dynamics' && cue.direction === 'down')
+tick(descendingPalm.time)
+gesture('palm', 'right', { dir: 'down' })
+assert.equal(pageHits.at(-1)[0].direction, 'down')
+assert.equal(pageHits.at(-1)[1], 'perfect', 'the right hand can also score a downward palm')
 ringLive.clear()
 
 await node('#back').handlers.click()
@@ -401,9 +426,12 @@ console.log('Auto-compensation: converges on the ring offset without oscillating
 const canonButton = node('#level-list').children.find(button => button.innerHTML.includes('卡农'))
 await canonButton.handlers.click()
 const canon = buildPieceChart(PIECES[0])
-const accent = canon.cues.find(cue => cue.kind === 'beat' && cue.hand === 'both')
-tick(accent.time); key('ArrowDown'); key('K')
-assert.equal(pageHits.at(-1)[1], 'perfect', 'two hands complete the same accent')
+const horn = canon.cues.find(cue => cue.kind === 'cue' && cue.part === 'horn')
+tick(horn.time); key('ArrowDown'); clickPart('flute'); tick(horn.time)
+assert.equal(world.visual.pointHit, null, 'pointing at the wrong section does not flash success')
+clickPart('horn'); tick(horn.time)
+assert.equal(pageHits.at(-1)[1], 'perfect')
+assert.equal(world.visual.pointHit.part, 'horn', 'the right-hand beat and left-hand point both fit the entry')
 assert.ok(canon.cues.every(cue => cue.kind !== 'circle'), 'levels no longer ask for circles')
 tick(canon.countIn + 8 * canon.meter * canon.beat)
 assert.doesNotMatch(node('#cue-hint').textContent, /画圈/, 'the old circle passage keeps ordinary conducting')
@@ -451,7 +479,7 @@ gesture('fist', 'right')
 assert.equal(pageHits.at(-1)[0].kind, 'cut')
 assert.equal(pageHits.at(-1)[1], 'good', 'a confirmed right fist can answer within one beat of the ending')
 ringLive.clear()
-console.log('Classical modes: double accent, no circles, right palm, cutoff and retry pass')
+console.log('Classical modes: point feedback, independent right-hand beat, right palm, cutoff and retry pass')
 
 node('#exit').handlers.click()
 await freeButton.handlers.click()
@@ -744,7 +772,7 @@ ringButton('up', 'left')
 commandNow += 100
 const selectedStarts = audio.freeStarts
 gesture('beat', 'right', { dir: 'down' })
-assert.equal(audio.freeStarts, selectedStarts, 'a beat preceding the point cannot consume the lasso selection')
+assert.equal(audio.freeStarts, selectedStarts + 1, 'the first accepted ring beat starts the lasso-selected ensemble')
 gesture('strike', 'right')
 assert.deepEqual([...audio.freeRun.open], ['violin'])
 assert.equal(audio.freeStarts, selectedStarts + 1)
@@ -758,8 +786,15 @@ gesture('palm', 'left', { dir: 'down' })
 assert.equal(audio.sectionDynamics.direction, 'down')
 const selectedDynamics = audio.sectionDynamics
 gesture('palm', 'right', { dir: 'up' })
-assert.equal(audio.sectionDynamics, selectedDynamics, 'right-hand motion does not change the left-hand volume command')
+assert.equal(audio.sectionDynamics, selectedDynamics, 'a palm from the same beat does not also change dynamics')
+commandNow += 300
+gesture('palm', 'right', { dir: 'up' })
+assert.deepEqual(audio.sectionDynamics.parts, ['violin'])
+assert.equal(audio.sectionDynamics.direction, 'up', 'a separate right-hand palm changes the selected section')
+gesture('palm', 'right', { dir: 'down' })
+assert.equal(audio.sectionDynamics.direction, 'down')
 audio.beat = 23
+commandNow += 150
 const selectedStops = audio.freeStops
 const beforeGrip = audio.sectionCommands.length
 gesture('fist', 'left')
@@ -850,6 +885,14 @@ for (const hand of ['left', 'right']) {
   commandNow += 100
   gesture('fist', otherHand, { age: 0.15 })
   assert.equal(audio.sectionCommands.length, beforeEditingStop, 'a delayed fist from the selection edit cannot stop the ensemble after release')
+  cameraTo(100, 250, hand)
+  ringButton('down', hand)
+  cameraTo(124, 250, hand)
+  ringButton('long', hand)
+  ringButton('up', hand)
+  commandNow += 100
+  gesture('fist', hand)
+  assert.equal(audio.sectionCommands.length, beforeEditingStop, 'a short lasso and a fist just after its release cannot stop playback')
   const tap = (x, y) => {
     cameraTo(x, y, hand)
     ringButton('down', hand); ringButton('up', hand); ringButton('click', hand)
@@ -878,8 +921,9 @@ for (const hand of ['left', 'right']) {
 await freeButton.handlers.click()
 const idleStarts = audio.freeStarts
 gesture('strike', 'right')
+assert.equal(audio.freeStarts, idleStarts, 'an untargeted point cannot start a performance')
 gesture('beat', 'right', { dir: 'down' })
-assert.equal(audio.freeStarts, idleStarts, 'idle sensor events without a target cannot restart from bar one')
+assert.equal(audio.freeStarts, idleStarts + 1, 'the first deliberate beat works without camera tracking or a selection')
 node('#exit').handlers.click()
 audio.beat = 0
 performance.now = priorFreeClock
@@ -1027,6 +1071,36 @@ ringButton('long', 'left')
 assert.equal(pageHits.at(-1)[0].kind, 'cut')
 assert.equal(pageHits.at(-1)[1], 'good', 'long press can close one beat early')
 console.log('Ring buttons: level entrances, cutoff timing and free conducting pass')
+
+node('#exit').handlers.click()
+await freeButton.handlers.click()
+screenPositions = [{ part: 'violin', x: 240, y: 360 }, { part: 'flute', x: 540, y: 360 }]
+let circleClock = 100
+performance.now = () => circleClock * 1000
+const drawCameraLoop = (hand, cx, cy, sample) => {
+  for (let i = 0; i <= 36; i++) {
+    circleClock += 0.04
+    const [x, y] = sample(i / 36 * Math.PI * 2)
+    trackedHands[hand] = { x: 1 - (cx + x) / 1200, y: (cy + y) / 800, t: circleClock, tracking: 'tracking' }
+    tick(0)
+  }
+  delete trackedHands[hand]
+  circleClock += 0.54
+  tick(0)
+}
+drawCameraLoop('left', 240, 360, theta => [15 * Math.cos(theta), 90 * Math.sin(theta)])
+assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'an ordinary vertical stroke leaves selection alone')
+drawCameraLoop('right', 920, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
+assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'a loop outside the musicians leaves selection alone')
+drawCameraLoop('right', 540, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
+assert.match(node('#cue-hint').textContent, /已选 长笛/, 'the right camera cursor can select without a button')
+drawCameraLoop('left', 240, 360, theta => [72 * Math.cos(-theta), 54 * Math.sin(-theta)])
+assert.match(node('#cue-hint').textContent, /已选 长笛、小提琴/, 'the other hand can add the musician inside its loop')
+drawCameraLoop('right', 540, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
+assert.match(node('#cue-hint').textContent, /已选 小提琴/)
+assert.doesNotMatch(node('#cue-hint').textContent, /长笛/, 'repeating the circle deselects that section')
+node('#exit').handlers.click()
+performance.now = realNow
 
 // Run the real controller in its embedded capture mode, including a null chart in free mode.
 nodes.clear()

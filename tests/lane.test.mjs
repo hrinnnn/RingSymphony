@@ -84,6 +84,17 @@ for (const cue of [
 }
 
 const struck = { hand: "right", kind: "beat", direction: "down", time: 2 }
+const point = { kind: 'cue', hand: 'left', time: 2, part: 'violin' }
+const players = [{ part: 'violin', x: 300, y: 270 }, { part: 'violin', x: 360, y: 290 }, { part: 'flute', x: 640, y: 280 }]
+for (const grade of ['perfect', 'good']) {
+  const label = render(1200, 800, players, 2, [[point, grade]]).find(([name]) => name === 'fillText')
+  assert.deepEqual(label, ['fillText', grade.toUpperCase(), 330, 222], 'point feedback anchors above the target group')
+}
+assert.ok(!render(1200, 800, players, 2, [[point, 'miss']]).some(([name]) => name === 'fillText'))
+for (const [direction, grade, label] of [['up', 'perfect', '渐强 · PERFECT'], ['down', 'good', '渐弱 · GOOD'], ['down', 'miss', '渐弱 · MISS']]) {
+  const swell = { kind: 'dynamics', hand: 'both', time: 2, parts: 'all', direction }
+  assert.ok(render(1200, 800, players, 2, [[swell, grade]]).some(([name, value]) => name === 'fillText' && value === label))
+}
 assert.ok(!render(1200, 800, [struck], 1.9, [[struck, "perfect"]]).some(([name]) => name === "arc"),
   "an early hit waits for the arrow to land")
 for (const [hand, grade, time] of [["right", "perfect", 2], ["left", "miss", 2.5]]) {

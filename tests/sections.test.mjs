@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createMixer, DUCK } from '../src/mixer.js'
 import { createTempo } from '../src/tempo.js'
-import { lassoParts } from '../src/lasso.js'
+import { createCameraLasso, lassoParts } from '../src/lasso.js'
 
 const mixer = createMixer()
 assert.deepEqual(mixer.request(['violin', 'cello'], true), ['violin', 'cello'])
@@ -32,3 +32,24 @@ const loop = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 1
 const seats = [{ part: 'violin', x: 50, y: 50 }, { part: 'violin', x: 300, y: 50 }, { part: 'flute', x: 150, y: 50 }, { part: 'cello', x: 10, y: 90 }]
 assert.deepEqual(lassoParts(loop, seats), ['violin', 'cello'])
 console.log('Lasso: circles sections by their players inside the loop: pass')
+
+function cameraTrail(path, time = i => i * 0.045) {
+  const detector = createCameraLasso()
+  for (let i = 0; i <= 36; i++) {
+    const [x, y] = path(i / 36 * Math.PI * 2)
+    const recognized = detector.push({ x, y, t: time(i) }, 55)
+    if (recognized) return recognized
+  }
+  return null
+}
+for (const direction of [1, -1]) {
+  const region = cameraTrail(theta => [70 + 60 * Math.cos(theta * direction), 65 + 42 * Math.sin(theta * direction)])
+  assert.ok(region, 'a deliberate elliptical loop works in either direction')
+  assert.deepEqual(lassoParts(region, seats), ['violin'])
+}
+const circlePath = theta => [80 * Math.cos(theta), 65 * Math.sin(theta)]
+assert.equal(cameraTrail(theta => circlePath(theta * 0.72)), null, 'an open arc cannot select')
+assert.equal(cameraTrail(theta => [6 * Math.cos(theta), 8 * Math.sin(theta)]), null, 'small wrist motions cannot select')
+assert.equal(cameraTrail(theta => [8 * Math.cos(theta), 100 * Math.sin(theta)]), null, 'palm lifts and vertical beat rebounds cannot select')
+assert.equal(cameraTrail(theta => [80 * Math.cos(theta), 90 * Math.sin(theta * 2)]), null, 'a two-lobed conducting pattern cannot select')
+assert.equal(cameraTrail(circlePath, i => i * 0.045 + (i >= 18 ? 0.5 : 0)), null, 'lost camera frames cannot bridge a loop')

@@ -542,8 +542,11 @@ console.log('overlay box tests passed')
   let time = 1
   const tracker = createCameraTracker({ now: () => time })
   const hand = (x, y) => Array.from({ length: 21 }, () => ({ x, y, z: 0 }))
-  tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(0.3, 0.6)] }, time)
-  assert.equal(tracker.recenterPointers(), 1)
+  for (let i = 0; i <= 20; i++) {
+    time = 1 + i / 10
+    tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(0.3, 0.6)] }, time)
+    assert.equal(tracker.updatePointerCentering(true), i === 20)
+  }
   assert.equal(tracker.pointer('right').x, 0.5)
   assert.equal(tracker.pointer('right').y, 0.5)
   tracker.__observe({ handedness: [], landmarks: [] }, time + 0.04)
@@ -553,7 +556,7 @@ console.log('overlay box tests passed')
   time += 0.1
   assert.equal(tracker.pointer('right').tracking, 'holding', 'the last measured point stays visible during short gaps')
   tracker.__observe({ handedness: [], landmarks: [] }, time)
-  time += 0.7
+  time += 1.6
   tracker.__observe({ handedness: [], landmarks: [] }, time)
   assert.equal(tracker.pointer('right').tracking, 'lost', 'confirmed loss freezes the cursor instead of blinking')
 }

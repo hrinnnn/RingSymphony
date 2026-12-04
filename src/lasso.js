@@ -36,3 +36,69 @@ export function hasLassoArea(points) {
   }
   return Math.abs(twiceArea) >= 1200
 }
+
+// Camera circles require a real loop. Button and mouse trails keep their more
+// forgiving open-path rules because holding the input already expresses intent.
+export function createCameraLasso() {
+  let points = []
+  let lastFrame = -Infinity
+  return {
+    reset() { points = []; lastFrame = -Infinity },
+    push(point, minDiameter) {
+      if (point.t === lastFrame) return null
+      if (point.t < lastFrame || point.t - lastFrame > 0.28) points = []
+      lastFrame = point.t
+      while (points.length && point.t - points[0].t > 2.6) points.shift()
+      const last = points.at(-1)
+      if (last && Math.hypot(point.x - last.x, point.y - last.y) < 2) return null
+      points.push(point)
+
+      // Test recent starting positions near the end. This allows a player to
+      // reach the loop's starting point without including that approach in it.
+      for (let i = points.length - 10; i >= 0; i--) {
+        const first = points[i]
+        const duration = point.t - first.t
+        if (duration < 0.55 || Math.hypot(point.x - first.x, point.y - first.y) > minDiameter * 1.25) continue
+        const trail = points.slice(i)
+        if (isCameraLoop(trail, minDiameter)) return trail
+      }
+      return null
+    },
+  }
+}
+
+function isCameraLoop(trail, minDiameter) {
+  const xs = trail.map(point => point.x)
+  const ys = trail.map(point => point.y)
+  const minX = Math.min(...xs), maxX = Math.max(...xs)
+  const minY = Math.min(...ys), maxY = Math.max(...ys)
+  const width = maxX - minX, height = maxY - minY
+  const shortSide = Math.min(width, height)
+  if (shortSide < minDiameter || shortSide < Math.max(width, height) * 0.5) return false
+  const first = trail[0], last = trail.at(-1)
+  if (Math.hypot(first.x - last.x, first.y - last.y) > shortSide * 0.32) return false
+
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2
+  let twiceArea = 0, turn = 0, travel = 0, nearEllipse = 0
+  let previous = null
+  for (let i = 0; i < trail.length; i++) {
+    const { x, y } = trail[i]
+    const next = trail[(i + 1) % trail.length]
+    twiceArea += (x - cx) * (next.y - cy) - (y - cy) * (next.x - cx)
+    const nx = 2 * (x - cx) / width, ny = 2 * (y - cy) / height
+    const radius = Math.hypot(nx, ny)
+    if (radius >= 0.72 && radius <= 1.29) nearEllipse++
+    const angle = Math.atan2(ny, nx)
+    if (previous !== null) {
+      const diff = angle - previous
+      const step = Math.atan2(Math.sin(diff), Math.cos(diff))
+      if (Math.abs(step) > 1.2) return false
+      turn += step
+      travel += Math.abs(step)
+    }
+    previous = angle
+  }
+  const fill = Math.abs(twiceArea) / (2 * width * height)
+  return fill >= 0.56 && fill <= 0.91 && nearEllipse >= trail.length * 0.84 &&
+    Math.abs(turn) >= Math.PI * 1.76 && Math.abs(turn) <= Math.PI * 2.22 && Math.abs(turn) >= travel * 0.87
+}

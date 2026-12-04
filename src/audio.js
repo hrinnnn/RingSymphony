@@ -14,7 +14,8 @@ let playbackStart = null
 // Each section flows through a gain gate into the master dynamics and reverb.
 function ensure() {
   if (parts) return
-  const reverb = new Tone.Reverb({ decay: 2.2, wet: 0.2 }).toDestination()
+  const output = new Tone.Gain(1).toDestination()
+  const reverb = new Tone.Reverb({ decay: 2.2, wet: 0.2 }).connect(output)
   const master = new Tone.Gain(1).connect(reverb)
   const synths = {
     piano: new Tone.PolySynth(Tone.Synth, {
@@ -79,7 +80,7 @@ function ensure() {
   synths.tick = new Tone.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.02 } })
   synths.kick.volume.value = -1
   synths.tick.volume.value = -10
-  parts = { synths, samplers, gates, meters, master, samplesReady: Promise.all(ready) }
+  parts = { synths, samplers, gates, meters, master, output, samplesReady: Promise.all(ready) }
 }
 
 function voice(part) {
@@ -133,6 +134,8 @@ function resetTransport(bpm, meter) {
   })
   parts.master.gain.cancelScheduledValues(0)
   parts.master.gain.value = 1
+  parts.output.gain.cancelScheduledValues(0)
+  parts.output.gain.value = 1
   // Keep the reference pulse clear in the rhythm levels.
   for (const drum of [parts.synths.kick, parts.synths.tick]) drum.disconnect().toDestination()
 }
@@ -177,10 +180,12 @@ export async function startPiece(piece, hooks) {
     time: Tone.Time(event.time).toSeconds() + bar,
   })), hooks)
   const duration = piece.duration
-  Tone.Transport.schedule((time) => {
-    Tone.Draw.schedule(() => hooks.onDone?.(), time)
-  }, duration)
   playbackStart = Tone.now()
+  // Silence the reverb as well as the instruments. Leave the song clock running
+  // for the final gesture's recognition window.
+  const end = playbackStart + piece.musicEnd
+  parts.output.gain.setValueAtTime(1, end - 0.04)
+  parts.output.gain.linearRampToValueAtTime(0, end)
   Tone.Transport.start(playbackStart)
   return { duration, countIn: bar }
 }

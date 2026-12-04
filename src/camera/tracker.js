@@ -226,11 +226,12 @@ export function createCameraTracker({
     get enabled() { return running || state.state === "starting" },
     get pointerGain() { return pointer.gain },
     setPointerGain: value => pointer.setGain(value),
-    recenterPointers() {
-      return pointer.recenter(Object.fromEntries(['left', 'right'].map(hand => {
-        const frame = pointerPresence.read(hand, now())
-        return [hand, frame?.tracking === 'tracking' ? frame : null]
-      })))
+    resetPointerCentering: () => pointer.reset(),
+    updatePointerCentering(active) {
+      const time = now()
+      const aspect = video?.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 1
+      return ['left', 'right'].map(hand => pointer.settle(hand, active ? pointerPresence.read(hand, time) : null, aspect))
+        .some(Boolean)
     },
     pointer(role) {
       return pointer.sample(role, pointerPresence.read(role, now()))

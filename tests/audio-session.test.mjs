@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { audibleContextTime } from '../src/audio-clock.js'
 
+const setPoints = []
 const param = () => ({ value: 0, ramps: [], cancelScheduledValues() {},
+  setValueAtTime(value, time) { setPoints.push({ value, time }) },
+  linearRampToValueAtTime(value, time) { setPoints.push({ value, time }) },
   linearRampTo(value, duration, time) { this.value = value; this.ramps.push({ value, duration, time }) }, rampTo() {},
   getValueAtTime() { return this.value } })
 class Instrument {
@@ -54,7 +57,10 @@ await audio.startLevel(chart, {}) // Replay after the previous song has advanced
 verifyNewSession()
 raw.currentTime += 60
 audio.stopLevel()
-await audio.startPiece({ bpm: 100, meter: 4, id: 'test', duration: 10 }, {})
+const musicEnd = 10
+await audio.startPiece({ bpm: 100, meter: 4, id: 'test', duration: musicEnd, musicEnd }, {})
+assert.deepEqual(setPoints.slice(-2), [{ value: 1, time: startAt + musicEnd - 0.04 }, { value: 0, time: startAt + musicEnd }],
+  'the final 40 ms fade ends exactly at the written audio boundary')
 verifyNewSession()
 raw.currentTime += 60
 audio.stopLevel()

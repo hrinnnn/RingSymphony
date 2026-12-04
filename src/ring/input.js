@@ -511,8 +511,7 @@ export function createRingInput({
         if (capturePalmCalibration(event, ring)) continue
         if (palmCalibration.ready) event.dir = event.dir === palmCalibration.upObserved ? "up" : "down"
         // The left hand's 渐强/渐弱 has its own wearer-dependent sign, learned from its own
-        // calibration, and a wrong sign scores nothing and says nothing (main.js playPalm simply
-        // returns). The camera sees both hands, so it corrects this one too.
+        // calibration. The camera can help resolve that direction before the cue is judged.
         //
         // In absolute mode the detector's own answer is taken as-is. It is already an absolute
         // one: createLeftDetector integrates acceleration along the gravity estimate, so `dir` is
