@@ -196,10 +196,16 @@ async def connect_ring(bridge, ring, device):
 async def scan_rings():
     from bleak import BleakScanner
 
-    # CoreBluetooth uses local UUIDs rather than MAC addresses. macOS 12.0–12.2
-    # also requires a nonempty service filter for command-line scanning.
-    options = {"service_uuids": [SERVICE]} if platform.system() == "Darwin" else {}
-    return await BleakScanner.discover(timeout=3, return_adv=True, **options)
+    # Ringo firmware advertises the SMP service, not NUS — NUS is only present
+    # in the GATT table after connecting — so macOS must scan unfiltered or it
+    # never sees the rings. CoreBluetooth uses local UUIDs rather than MAC
+    # addresses. macOS 12.0–12.2 silently requires a nonempty service filter
+    # for command-line scans, so fall back to the NUS filter only if unfiltered
+    # discovery returns nothing.
+    found = await BleakScanner.discover(timeout=3, return_adv=True)
+    if platform.system() == "Darwin" and not found:
+        found = await BleakScanner.discover(timeout=3, return_adv=True, service_uuids=[SERVICE])
+    return found
 
 
 def resolve_named_devices(candidates, pinned):
@@ -237,6 +243,7 @@ async def run(port, prefix, addresses, *, names=()):
     if pinned:
         LOG.info('Allowed ring names (macOS): %s', ', '.join(names))
     tasks = {}
+    hinted = False
     async with serve(bridge.handle, "127.0.0.1", port, origins=[None, LOCAL_ORIGIN]):
         LOG.info("ws://127.0.0.1:%s", port)
         try:
@@ -262,6 +269,11 @@ async def run(port, prefix, addresses, *, names=()):
                         candidates = {}
                     if pinned:
                         candidates = resolve_named_devices(candidates, pinned)
+                    if not candidates and not hinted:
+                        hinted = True
+                        LOG.info("No BLE devices found; allow Bluetooth for this terminal in System Settings → "
+                                 "Privacy & Security → Bluetooth, and check that the rings are on and not "
+                                 "connected to another device")
                     for device, adv in candidates.values():
                         key = device.address.casefold()
                         name = adv.local_name or device.name or ""
@@ -303,7 +315,6 @@ def main():
         parser.error("--port must be between 1 and 65535")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if macos:
-        LOG.info("macOS: allow Bluetooth access for your terminal in System Settings → Privacy & Security → Bluetooth")
         if args.addresses and any(re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", address) for address in addresses):
             parser.error("macOS requires local device UUIDs, not MAC addresses; run npm run ring -- --scan")
 

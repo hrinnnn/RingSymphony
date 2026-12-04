@@ -156,17 +156,41 @@ class DecodeTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_macos_scan_uses_nus_service_filter(self):
+    async def test_macos_scan_is_unfiltered_so_rings_advertising_only_smp_are_found(self):
+        # Ringo firmware advertises the SMP service; NUS exists only in the GATT
+        # table. A NUS advertisement filter would hide both rings on macOS.
         uuid = '243E23AE-4A99-406C-B317-18F1BD7B4CBE'
+        calls = []
         class Scanner:
             @staticmethod
             async def discover(**options):
-                self.assertEqual(options, {'timeout': 3, 'return_adv': True, 'service_uuids': [SERVICE]})
+                calls.append(options)
+                return {uuid: (types.SimpleNamespace(address=uuid, name='Ringo6CCC'),
+                               types.SimpleNamespace(local_name='Ringo6CCC',
+                                                     service_uuids=['8d53dc1d-1db7-4cd3-868b-8a527460aa84']))}
+        with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
+                patch('bridge.ble_bridge.platform.system', return_value='Darwin'):
+            found = await scan_rings()
+        self.assertIn(uuid, found)
+        self.assertEqual(calls, [{'timeout': 3, 'return_adv': True}])
+
+    async def test_macos_scan_falls_back_to_nus_filter_when_unfiltered_scan_is_empty(self):
+        # macOS 12.0–12.2 command-line scans need a nonempty service filter.
+        uuid = '243E23AE-4A99-406C-B317-18F1BD7B4CBE'
+        calls = []
+        class Scanner:
+            @staticmethod
+            async def discover(**options):
+                calls.append(options)
+                if 'service_uuids' not in options:
+                    return {}
                 return {uuid: (types.SimpleNamespace(address=uuid, name='Ringo6CCC'),
                                types.SimpleNamespace(local_name='Ringo6CCC'))}
         with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
                 patch('bridge.ble_bridge.platform.system', return_value='Darwin'):
-            self.assertIn(uuid, await scan_rings())
+            found = await scan_rings()
+        self.assertIn(uuid, found)
+        self.assertEqual([('service_uuids' in call) for call in calls], [False, True])
 
     async def test_macos_named_rings_reconnect_without_switching_to_another_uuid(self):
         scans, attempts = [], []
@@ -174,7 +198,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         class Scanner:
             @staticmethod
             async def discover(**options):
-                self.assertEqual(options['service_uuids'], [SERVICE])
+                self.assertNotIn('service_uuids', options)
                 scans.append(True)
                 rows = [('uuid-a', 'Ringo6CCC'), ('uuid-b', 'Ringo3E1A'), ('uuid-x', 'RingoOther')]
                 if len(scans) > 1:

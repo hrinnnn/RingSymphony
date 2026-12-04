@@ -122,7 +122,7 @@ npm run ring -- --scan
 npm run ring -- --addresses <UUID一> <UUID二>
 ```
 
-若拒绝过蓝牙权限，在「系统设置 → 隐私与安全性 → 蓝牙」中允许启动命令的终端应用访问，然后重新运行桥接；同时确认系统蓝牙已打开，并关闭其他电脑、Ring Studio 或手机应用对指环的连接。Mac 扫描使用指环的 NUS 服务 UUID 过滤，兼容 macOS 12.0–12.2 的扫描要求。若固件更改了广播服务或名称，默认识别可能无法发现设备，需核对固件。[CoreBluetooth 地址、权限和扫描限制说明](https://bleak.readthedocs.io/en/latest/backends/macos.html)。
+若拒绝过蓝牙权限，在「系统设置 → 隐私与安全性 → 蓝牙」中允许启动命令的终端应用访问，然后重新运行桥接；同时确认系统蓝牙已打开，并关闭其他电脑、Ring Studio 或手机应用对指环的连接。Mac 扫描默认不使用服务过滤：Ringo 固件在广播包里只带 SMP 服务，NUS 只在连接后的 GATT 表中出现，按 NUS 过滤会看不到指环；只有扫描结果为空时才回退到 NUS 过滤，以兼容 macOS 12.0–12.2 的命令行扫描要求。若固件更改了广播名称，默认识别可能无法发现设备，需核对固件。[CoreBluetooth 地址、权限和扫描限制说明](https://bleak.readthedocs.io/en/latest/backends/macos.html)。
 
 Mac 上的 UUID 排序可能与 Windows 不同。首次连接后在「指环」面板核对左右手，必要时点「设为左手 / 右手」；角色与校准保存在该浏览器中。
 
