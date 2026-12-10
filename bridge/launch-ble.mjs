@@ -1,10 +1,15 @@
 // Use UTF-8 for Python's dependency paths, including Chinese Windows usernames.
 import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const args = process.argv.slice(2)
 const testing = args[0] === '--test'
 if (testing) args.shift()
+const localRings = new URL('./rings.local.txt', import.meta.url)
+if (!testing && !args.includes('--scan') && !args.some(arg => arg === '--addresses' || arg.startsWith('--addresses=')) && existsSync(localRings)) {
+  args.push('--addresses', ...readFileSync(localRings, 'utf8').trim().split(/\s+/))
+}
 const command = testing
   ? ['run', '--with', 'bleak>=0.22,<3', '--with', 'websockets>=14,<17', 'python',
     '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_ble_bridge.py', '-v', ...args]

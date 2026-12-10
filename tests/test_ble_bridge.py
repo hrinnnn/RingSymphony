@@ -396,6 +396,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         seen = []
         device = object()
         services = types.SimpleNamespace(get_service=lambda uuid: object() if uuid == SERVICE else None)
+        mode = "disconnect"
 
         class FakeClient:
             def __init__(self, discovered, disconnected_callback):
@@ -416,8 +417,13 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             async def write_gatt_char(self, uuid, value, *, response):
                 seen.append((uuid, value, response))
                 if value == IMU_START:
-                    self.receive(None, RAW)
-                    asyncio.get_running_loop().call_soon(self.callback, self)
+                    if mode == "disconnect":
+                        self.receive(None, RAW)
+                        asyncio.get_running_loop().call_soon(self.callback, self)
+                    elif mode == "no initial data":
+                        self.receive(None, header(0x27, 2, 1, 0, 1000))
+                    else:
+                        self.receive(None, header(0x21, 2, 1, 1, 1015) + bytes(12))
                 elif value == IMU_STOP and seen.count("disconnect") == 0:
                     raise OSError("the device has already disconnected")
 
@@ -431,6 +437,20 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         setup = [TX, (RX, NORMAL_NOTIFICATIONS, False), (RX, IMU_START, False)]
         teardown = [(RX, IMU_STOP, False), "disconnect", "status"]
         self.assertEqual(seen, setup + ["imu", "imu", "status"] + teardown + setup + ["status"] + teardown)
+
+        with patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakClient=FakeClient)}), \
+                patch("bridge.ble_bridge.IMU_START_TIMEOUT", 0.02), \
+                patch("bridge.ble_bridge.IMU_IDLE_TIMEOUT", 0.02):
+            for mode, notice, forwarded in (
+                ("no initial data", "no initial IMU data", "button"),
+                ("stream stalls", "IMU stream stalled", "imu"),
+            ):
+                with self.subTest(mode=mode), self.assertLogs("ring-ble", level="WARNING") as logs:
+                    seen.clear()
+                    await asyncio.wait_for(connect_ring(bridge, ring, device), 1)
+                    self.assertIn(notice, logs.output[0])
+                    self.assertEqual(seen, setup + [forwarded, "status"] + teardown)
+                    self.assertFalse(ring.connected)
 
 
 if __name__ == "__main__":

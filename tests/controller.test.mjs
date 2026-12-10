@@ -7,6 +7,7 @@ import { buildPieceChart, PIECES } from '../src/repertoire.js'
 import { PART_INFO, PARTS } from '../src/mixer.js'
 import { createGestureLog } from '../src/ring/gesture-log.js'
 import { createRingInput } from '../src/ring/input.js'
+import { createFreeCameraMotion } from '../src/camera/free-cursor.js'
 import { GOOD } from '../src/judge.js'
 import { createCameraLasso, hasLassoArea, lassoParts, pathLength } from '../src/lasso.js'
 import { LOOP_BARS } from '../src/score.js'
@@ -28,6 +29,7 @@ const ringLive = new Set()
 const trackedHands = {}
 let cameraEnabled = false
 let cameraVideo = null
+let updatePointerCentering
 const ringErrors = []
 const poses = []
 let screenPositions = []
@@ -75,10 +77,10 @@ globalThis.__controller = {
   partLevels: () => ({}), transportBeats: () => audio.beat ?? 0,
   transportSeconds: () => audio.now, songSeconds: () => audio.now, buildChart, STUDIES, GOOD: .4, PERFECT: .15, createWorld: () => world, createLane: () => lane, createSettings: () => settings, startPiece: async chart => { audio.now = 0; return chart }, buildPieceChart, PIECES,
   startRing: ({ onGesture, onMotion, onPreview, cueDue, cutoffDue: confirmCutoff }) => { assert.equal(onMotion, undefined, 'the game must not subscribe to integrated IMU cursor movement'); ringGesture = onGesture; ringMotion = () => {}; ringPreview = onPreview; ringCueDue = cueDue; cutoffDue = confirmCutoff; return { reportError: error => ringErrors.push(error), clearTiming() {}, openPanel() { panelOpened = true }, input: { live: hand => ringLive.has(hand), snapshot: () => ({ direction: { ready: calibrationReady }, palmCalibration: { ready: palmCalibrationReady, active: palmCalibrationActive } }) } } },
-  createMixerHud: () => ({ update() {} }), createCameraLasso, hasLassoArea, lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
+  createMixerHud: () => ({ update() {} }), createCameraLasso, createFreeCameraMotion, hasLassoArea, lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
   // The camera is optional and the controller must work with it absent, which is what these
   // inert stubs represent: a tracker that never has a verdict is the no-camera path.
-  createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, get video() { return cameraVideo }, get enabled() { return cameraEnabled } }),
+  createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, get video() { return cameraVideo }, get enabled() { return cameraEnabled }, get updatePointerCentering() { return updatePointerCentering } }),
   createCameraLog: () => ({ record() {}, entries: () => [], clear() {}, toJSON: () => '{}' }),
   createCameraPanel: () => ({ render() {}, offerIfUnasked() {}, resume: async () => {} }),
   createGestureLog,
@@ -341,12 +343,26 @@ ringLive.add('right')
 now += 600
 gesture('beat', 'right', { dir: 'down', age: 0.08, angularTravel: 0.5, peakSpeed: 5, rise: 35 })
 assert.deepEqual(poses.at(-1), ['right', 'beat', 'down'], 'a ring beat starts its hand animation immediately, without waiting for camera or cursor sampling')
-assert.equal(audio.strokeAge, 0.08)
+now += 300; tick(0)
+assert.ok(Math.abs(audio.strokeAge - 0.38) < 1e-8, 'tempo still uses the original stroke time after waiting for palm confirmation')
 assert.ok(audio.expression.articulation > 0.9)
-now += 600
+now += 300
 gesture('beat', 'right', { dir: 'down', age: 0.08, angularTravel: 0.65, peakSpeed: 5, rise: 85 })
+now += 300; tick(0)
 assert.ok(audio.expression.articulation < 0.85)
 assert.ok(audio.expression.velocity > 1)
+const beforePalmTempo = audio.tempo
+const beforePalmExpression = audio.expression
+now += 600
+gesture('beat', 'right', { dir: 'up', age: 0.08, peakSpeed: 5 })
+now += 160
+gesture('palm', 'right', { dir: 'up', age: 0.07, timing: { onsetToPeakMs: 240 } })
+now += 200; tick(0)
+assert.equal(audio.dynamics, 1.2, 'a delayed right-hand palm wins over the overlapping beat')
+assert.equal(audio.tempo, beforePalmTempo)
+assert.equal(audio.expression, beforePalmExpression, 'the palm does not feed the swing follower')
+now += 500
+gesture('palm', 'right', { dir: 'down' })
 
 ringLive.add('left')
 palmCalibrationReady = false
@@ -360,6 +376,7 @@ key('1')
 stopGesture('left')
 assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: false })
 now += 1200
+key('1')
 gesture('strike', 'left')
 assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true })
 key('Escape')
@@ -367,7 +384,7 @@ key('4')
 key('s')
 assert.equal(audio.soloCommand, 'cello', 'cello can take the lead')
 tick(0)
-assert.match(node('#cue-hint').textContent, /已选.*大提琴/, 'solo keeps the command selection')
+assert.ok(!world.visual.selected.has('cello'), 'solo consumes the command selection')
 key('Escape')
 key('3')
 key('d')
@@ -387,6 +404,47 @@ assert.equal(audio.freeStarts, 2, 'F starts a fresh performance after the score 
 ringLive.clear()
 performance.now = realNow
 console.log('Free ensemble: timing, expression, section cues, lead selection, and restart pass')
+
+// Only a stroke that starts after both hands settle may start camera conducting.
+{
+  let stableSince = null
+  let bothHandsVisible = false
+  now += 2000
+  performance.now = () => now
+  cameraEnabled = true
+  updatePointerCentering = (active, requireBoth) => {
+    if (!active || !bothHandsVisible) { stableSince = null; return false }
+    assert.equal(requireBoth, true)
+    stableSince ??= now
+    return now - stableSince >= 2000
+  }
+  await freeButton.handlers.click()
+  tick(0)
+  const starts = audio.freeStarts
+  assert.match(node('#cue-hint').textContent, /双手.*保持不动/)
+  gesture('beat', 'right', { dir: 'down' })
+  key('f')
+  key('ArrowDown')
+  now += 3000; tick(0)
+  assert.equal(audio.freeStarts, starts)
+  assert.equal(node('#status').textContent, '校准双手', 'the timer alone cannot release the start lock')
+  bothHandsVisible = true
+  now += 10; tick(0)
+  now += 1999; tick(0)
+  assert.equal(node('#status').textContent, '校准双手')
+  now += 1; tick(0)
+  assert.equal(node('#status').textContent, '可以起奏')
+  now += 80
+  gesture('beat', 'right', { dir: 'down', age: 0.02, timing: { onsetToPeakMs: 120 } })
+  assert.equal(audio.freeStarts, starts, 'late confirmation of an earlier stroke is ignored')
+  now += 200
+  gesture('beat', 'right', { dir: 'down', age: 0.02, timing: { onsetToPeakMs: 120 } })
+  assert.equal(audio.freeStarts, starts + 1)
+  node('#exit').handlers.click()
+  cameraEnabled = false
+  updatePointerCentering = undefined
+  performance.now = realNow
+}
 
 // Auto-compensation converges on the player's offset without oscillating, and a partial step is
 // what prevents it: reportError only samples beats that landed within GOOD, so the measured mean
@@ -527,7 +585,7 @@ tick(0)
 assert.equal(cursor.hidden, true, 'a ring without its same-hand camera position has no fallback cursor')
 assert.equal(rightCursor.hidden, false)
 assert.ok(Math.abs(parseFloat(rightCursor.style.left) - 240) < 1e-9, 'right cursor follows its own mirrored hand')
-assert.ok(world.visual.selected.has('flute'), 'hover highlights the nearby section')
+assert.ok(world.visual.hovered.has('flute') && !world.visual.selected.has('flute'), 'hover stays distinct from selection')
 assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'hover alone does not select a section')
 trackedHands.left = { x: 0.5, y: 0.75 }
 tick(0)
@@ -756,8 +814,8 @@ cameraEnabled = false
 ringLive.clear()
 console.log('Free camera lasso: bridge down, camera trail, calibration independence, up commit and late click pass')
 
-// A real lasso followed by overlapping beat/point/stop events keeps its target
-// and its place in the score throughout the whole command sequence.
+// A real lasso scopes a single command. Later commands can select the same
+// player again while the performance keeps its place in the score.
 const priorFreeClock = performance.now
 let commandNow = priorFreeClock()
 performance.now = () => commandNow
@@ -773,30 +831,33 @@ commandNow += 100
 const selectedStarts = audio.freeStarts
 gesture('beat', 'right', { dir: 'down' })
 assert.equal(audio.freeStarts, selectedStarts + 1, 'the first accepted ring beat starts the lasso-selected ensemble')
-gesture('strike', 'right')
 assert.deepEqual([...audio.freeRun.open], ['violin'])
-assert.equal(audio.freeStarts, selectedStarts + 1)
-gesture('strike', 'right')
-assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true }, 'repeated pointing never opens the unselected players')
 tick(10)
+assert.equal(world.visual.selected.size, 0, 'starting with a lasso consumes the selection')
+key('1')
 gesture('palm', 'left', { dir: 'up' })
-assert.deepEqual(audio.sectionDynamics.parts, ['violin'], 'raising the left hand after entry controls the same selected section')
+assert.deepEqual(audio.sectionDynamics.parts, ['violin'])
 assert.equal(audio.sectionDynamics.direction, 'up')
+const localSwell = audio.sectionDynamics
 gesture('palm', 'left', { dir: 'down' })
-assert.equal(audio.sectionDynamics.direction, 'down')
+assert.equal(audio.sectionDynamics, localSwell, 'a second palm does not inherit the selected player')
+assert.equal(audio.dynamics, 0.8, 'a palm without targets changes the whole ensemble')
 const selectedDynamics = audio.sectionDynamics
 gesture('palm', 'right', { dir: 'up' })
 assert.equal(audio.sectionDynamics, selectedDynamics, 'a palm from the same beat does not also change dynamics')
 commandNow += 300
+key('1')
 gesture('palm', 'right', { dir: 'up' })
 assert.deepEqual(audio.sectionDynamics.parts, ['violin'])
 assert.equal(audio.sectionDynamics.direction, 'up', 'a separate right-hand palm changes the selected section')
+key('1')
 gesture('palm', 'right', { dir: 'down' })
 assert.equal(audio.sectionDynamics.direction, 'down')
 audio.beat = 23
 commandNow += 150
 const selectedStops = audio.freeStops
 const beforeGrip = audio.sectionCommands.length
+key('1')
 gesture('fist', 'left')
 assert.equal(audio.sectionCommands.length, beforeGrip + 1, 'a fist alone immediately stops the selection without a circle')
 assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: false })
@@ -806,11 +867,13 @@ assert.equal(audio.sectionCommands.length, afterGrip, 'the stop impulse cannot i
 gesture('strike', 'right')
 assert.equal(audio.sectionCommands.length, afterGrip, 'an overlapping impulse from the other hand cannot undo the stop')
 gesture('fist', 'left')
-assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: false }, 'a repeated stop stays scoped to the selection')
+assert.equal(audio.sectionCommands.length, afterGrip, 'a repeated stop has no target')
 gesture('beat', 'right', { dir: 'down' })
 commandNow += 1200
+key('1')
 gesture('strike', 'right')
 tick(11)
+assert.equal(world.visual.selected.size, 0, 're-entry consumes the new selection')
 assert.equal(audio.freeStarts, selectedStarts + 1, 're-entry reuses the performance rather than restarting at bar one')
 assert.equal(audio.freeStops, selectedStops, 'section commands never finish the performance')
 assert.match(node('#status').textContent, /第 8 /)
@@ -818,15 +881,18 @@ commandNow += 1200
 const beforeFreeCircle = audio.sectionCommands.length
 gesture('circle', 'right', { address: 'right-stop', duration: 1.2 })
 assert.equal(audio.sectionCommands.length, beforeFreeCircle, 'a circle alone does not stop the selection')
+key('1')
 gesture('fist', 'right', { address: 'right-stop' })
 assert.equal(audio.sectionCommands.length, beforeFreeCircle + 1, 'the right fist also triggers stop directly')
 assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: false })
 tick(12)
-assert.ok(world.visual.selected.has('violin'), 'stopping retains the selected highlight')
+assert.equal(world.visual.selected.size, 0, 'stopping clears the selected highlight')
 commandNow += 1200
+key('1')
 key('s')
 tick(12)
-assert.ok(world.visual.selected.has('violin'), 'solo retains the selected highlight')
+assert.equal(world.visual.selected.size, 0, 'solo clears the selected highlight')
+key('1')
 audio.ended()
 tick(12)
 assert.ok(world.visual.selected.has('violin'), 'completion retains selection until the user changes it')
@@ -854,7 +920,7 @@ for (const hand of ['left', 'right']) {
   drawRegion()
   assert.match(node('#cue-hint').textContent, /已选.*小提琴.*长笛|已选.*长笛.*小提琴/, `${hand} region selects both sections`)
   drawRegion()
-  assert.doesNotMatch(node('#cue-hint').textContent, /已选/, `${hand} repeating the selected region deselects the group`)
+  assert.match(node('#cue-hint').textContent, /已选.*小提琴.*长笛|已选.*长笛.*小提琴/, `${hand} repeating the region keeps the same selection`)
   drawRegion()
   cameraTo(220, 350, hand)
   ringButton('down', hand); ringButton('up', hand); ringButton('click', hand)
@@ -1095,10 +1161,11 @@ assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'a loop outside the
 drawCameraLoop('right', 540, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
 assert.match(node('#cue-hint').textContent, /已选 长笛/, 'the right camera cursor can select without a button')
 drawCameraLoop('left', 240, 360, theta => [72 * Math.cos(-theta), 54 * Math.sin(-theta)])
-assert.match(node('#cue-hint').textContent, /已选 长笛、小提琴/, 'the other hand can add the musician inside its loop')
+assert.match(node('#cue-hint').textContent, /已选 小提琴/, 'the new loop replaces the previous selection')
+assert.doesNotMatch(node('#cue-hint').textContent, /长笛/)
 drawCameraLoop('right', 540, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
-assert.match(node('#cue-hint').textContent, /已选 小提琴/)
-assert.doesNotMatch(node('#cue-hint').textContent, /长笛/, 'repeating the circle deselects that section')
+assert.match(node('#cue-hint').textContent, /已选 长笛/)
+assert.doesNotMatch(node('#cue-hint').textContent, /小提琴/)
 node('#exit').handlers.click()
 performance.now = realNow
 

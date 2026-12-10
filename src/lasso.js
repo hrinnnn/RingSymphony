@@ -42,16 +42,21 @@ export function hasLassoArea(points) {
 export function createCameraLasso() {
   let points = []
   let lastFrame = -Infinity
+  let epoch
   return {
     reset() { points = []; lastFrame = -Infinity },
     push(point, minDiameter) {
+      if (point.epoch !== epoch) { points = []; lastFrame = -Infinity; epoch = point.epoch }
       if (point.t === lastFrame) return null
-      if (point.t < lastFrame || point.t - lastFrame > 0.28) points = []
+      const gap = point.t - lastFrame
+      const last = points.at(-1)
+      const edgeGap = gap > 0.16 && gap <= 0.6 && point.edge && last?.edge === point.edge
+      if (gap < 0 || (gap > 0.28 && !edgeGap)) points = []
       lastFrame = point.t
       while (points.length && point.t - points[0].t > 2.6) points.shift()
-      const last = points.at(-1)
-      if (last && Math.hypot(point.x - last.x, point.y - last.y) < 2) return null
-      points.push(point)
+      const previous = points.at(-1)
+      if (previous && Math.hypot(point.x - previous.x, point.y - previous.y) < 2) return null
+      points.push({ ...point, edgeGap })
 
       // Test recent starting positions near the end. This allows a player to
       // reach the loop's starting point without including that approach in it.
@@ -92,7 +97,7 @@ function isCameraLoop(trail, minDiameter) {
     if (previous !== null) {
       const diff = angle - previous
       const step = Math.atan2(Math.sin(diff), Math.cos(diff))
-      if (Math.abs(step) > 1.2) return false
+      if (Math.abs(step) > (trail[i].edgeGap ? 1.8 : 1.2)) return false
       turn += step
       travel += Math.abs(step)
     }

@@ -40,6 +40,7 @@ export function createRingInput({
   url = "ws://127.0.0.1:8787",
   onEvent = () => {},
   onMotion,
+  onCursorActivity,
   motionActive = () => true,
   onPreview,
   previewDue = () => false,
@@ -450,6 +451,11 @@ export function createRingInput({
       while (ring.history.length && ring.history[0].t < t - 0.8) ring.history.shift()
       if (cursorActive && up && gap > 0 && gap <= RESET_GAP) {
         onMotion({ hand: ring.hand, address: ring.address, dt, ...cursorMotion })
+      }
+      if (onCursorActivity && up && gap > 0 && gap <= RESET_GAP && motionActive(ring.hand, ring.address)) {
+        const linear = Math.hypot(...message.acc.map((value, axis) => value - 9.80665 * up[axis]))
+        const strength = Math.min(1, Math.max(0, (linear - 0.6) / 2, (w - 0.55) / 2))
+        onCursorActivity(ring.hand, arrival, strength)
       }
     }
     const capturing = ring.hand === "right" && direction.status(arrival).pending
@@ -934,6 +940,7 @@ export function createRingInput({
             // The camera stamps its frames on the page clock, so it needs this to compare them
             // against ring events, which carry device time.
             offset: ring.offset,
+            transportConnected: ring.connected,
             connected: present(ring),
             rate: present(ring) ? ring.rate : 0,
             activity: ring.activity,

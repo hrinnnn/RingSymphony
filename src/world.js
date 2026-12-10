@@ -1094,6 +1094,8 @@ export function createWorld(canvas, laneCanvas) {
     halos.forEach((disc) => {
       const part = disc.userData.of
       const selected = sections.selected.has(part)
+      const hovered = sections.hovered?.has(part)
+      const performing = playing.has(part)
       const pending = sections.pending.has(part)
       const pointing = pointCues?.has(part)
       const soloing = sections.solo?.has(part)
@@ -1102,10 +1104,10 @@ export function createWorld(canvas, laneCanvas) {
       const mood = Math.min(1.6, Math.max(0.55, sections.dynamics ?? 1))
       const energy = (mood - 0.55) / 1.05
       const pulse = Math.exp(-(sections.beatPhase ?? 0) * 6)
-      const living = playing.has(part) ? 0.065 + energy * 0.12 + pulse * 0.08 : 0
+      const living = performing ? 0.065 + energy * 0.12 + pulse * 0.08 : 0
       const entrance = entranceGlow(part, t)
       const prompted = askedNames.includes(part) ? (asked.kind === "swell" ? 0.2 + (asked.lift ?? asked.progress ?? 0) * 0.55 : 0.72) : 0
-      const target = flashing ? 0.65 * missLeft : Math.max(entrance * 0.64, pointing ? 0.42 : Math.max(prompted, pending ? 0.48 : selected ? 0.33 : soloing ? 0.4 : living))
+      const target = flashing ? 0.65 * missLeft : Math.max(entrance * 0.64, pointing ? 0.42 : Math.max(prompted, pending ? 0.48 : selected ? 0.33 : soloing ? 0.4 : living, hovered ? 0.13 : 0))
       disc.material.opacity = THREE.MathUtils.lerp(disc.material.opacity, target, 0.25)
       const ring = disc.userData.ring.material
       if (flashing) {
@@ -1113,10 +1115,15 @@ export function createWorld(canvas, laneCanvas) {
         ring.opacity = missLeft
       } else {
         ring.color.setHex(pointing || entrance > 0 || confirmed > 0 ? 0xffdf95 : selected ? 0xfff1cd : 0xffffff)
-        const restingRing = playing.has(part) ? 0.18 + energy * 0.18 : 0
-        ring.opacity = Math.max(entrance, confirmed, pointing ? 1 : selected || pending || prompted ? 0.8 : soloing ? 0.42 : restingRing)
+        const restingRing = performing ? 0.18 + energy * 0.18 : 0
+        ring.opacity = Math.max(entrance, confirmed, pointing ? 1 : selected || pending || prompted ? 0.8 : soloing ? 0.42 : restingRing, hovered ? 0.28 : 0)
       }
-      disc.scale.setScalar(pointing ? 1.27 : pending || selected ? 1.19 : playing.has(part) ? 1 + pulse * 0.08 : 1)
+      if (chamber.visible) {
+        disc.material.color.setHex(performing ? 0x63c7ba : selected ? 0xffd68b : SECTION_COLOR[part])
+        ring.color.setHex(performing ? 0x9aefe0 : selected ? 0xffd68b : 0xffffff)
+        if (performing) ring.opacity = Math.max(ring.opacity, 0.56 + pulse * 0.12)
+      }
+      disc.scale.setScalar(pointing ? 1.27 : pending || selected ? 1.19 : performing ? 1 + pulse * 0.08 : 1)
       // One slow breath, well under the ring's brightness, so a selection is noticed at a
       // glance but never pulls focus from the musicians themselves.
       const selectionGlow = disc.userData.selectionGlow

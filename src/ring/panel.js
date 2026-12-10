@@ -200,19 +200,30 @@ export function createRingPanel({ button, panel, input }) {
     swapEl.hidden = snap.rolesLocked
     boundNote.hidden = !snap.rolesLocked
     const live = snap.rings.filter((ring) => ring.connected)
+    const ble = snap.link.source === "ble"
+    const waitingForMotion = ble && snap.rings.some(ring => ring.transportConnected && !ring.connected)
     button.dataset.state = !snap.link.open ? "off" : live.length ? "on" : "wait"
-    button.textContent = !snap.link.open ? "指环 · 桥接未连接" : live.length ? `指环 · ${live.length} 枚在线` : "指环 · 等待数据"
+    button.textContent = !snap.link.open ? "指环 · 桥接未连接"
+      : live.length ? `指环 · ${live.length} 枚在线`
+      : waitingForMotion ? "指环 · 蓝牙已连接"
+      : ble ? "指环 · 扫描中" : "指环 · 等待数据"
     if (!open && !rerecordDialog.open) return
     linkEl.textContent = !snap.link.open
       ? "未连接到桥接服务：请运行 npm run ring（蓝牙直连）"
-      : snap.link.reconnecting ? "正在重新扫描并连接指环…"
-      : snap.link.source === "ble" ? "蓝牙直连已启动 · IMU 与按钮事件已接入"
+      : ble
+        ? waitingForMotion ? "已连上蓝牙，正在等待指环发送动作数据"
+          : !live.length ? "正在扫描指环。请确认指环有电、靠近电脑，且未被其他应用连接"
+          : snap.rings.some((ring) => !ring.connected) ? "正在自动重连离线指环"
+          : "蓝牙直连 · 正在接收动作数据"
       : snap.link.studio ? "桥接已连接 Ring Studio" : "桥接已启动，等待 Ring Studio (127.0.0.1:17888)"
     listEl.replaceChildren(...snap.rings.map((ring) => {
       const li = document.createElement("li")
       li.dataset.live = ring.connected ? "1" : "0"
       const bar = Math.min(100, Math.round(ring.activity * 8))
-      li.innerHTML = `<b>${HAND_LABEL[ring.hand] ?? "未分配"}</b><span>${ring.name ?? ring.address}</span><em>${ring.connected ? `${Math.round(ring.rate)} Hz` : "离线"}${ring.gaps ? ` · 丢 ${ring.gaps}` : ""}</em><i style="width:${bar}%"></i>`
+      const linkStatus = ring.connected ? (ring.rate > 0 ? `${Math.round(ring.rate)} Hz` : "有动作数据")
+        : ble && ring.transportConnected ? "蓝牙已连 · 等待动作数据"
+        : ble && snap.link.open ? "离线 · 正在重试" : "离线"
+      li.innerHTML = `<b>${HAND_LABEL[ring.hand] ?? "未分配"}</b><span>${ring.name ?? ring.address}</span><em>${linkStatus}${ring.gaps ? ` · 丢 ${ring.gaps}` : ""}</em><i style="width:${bar}%"></i>`
       if (snap.rolesLocked) return li
       for (const hand of ["right", "left"]) {
         if (ring.hand === hand) continue
@@ -226,7 +237,8 @@ export function createRingPanel({ button, panel, input }) {
       }
       return li
     }))
-    if (!snap.rings.length) listEl.innerHTML = "<li class=\"empty\">还没有收到戒指数据</li>"
+    if (!snap.rings.length) listEl.innerHTML = ble
+      ? '<li class="empty">还未发现可连接的指环</li>' : '<li class="empty">还没有收到戒指数据</li>'
     const calibration = snap.direction
     const absolute = snap.directionMode === "absolute"
     for (const radio of modeInputs) radio.checked = radio.value === snap.directionMode

@@ -533,9 +533,12 @@ console.log('overlay box tests passed')
   time += 0.02
   tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(-0.1, 0.5)] }, time)
   assert.equal(tracker.hand('right'), null, 'offscreen tracking must not pin the cursor to an edge')
+  assert.equal(tracker.lassoPointer('right').edge, 'left')
+  assert.ok(tracker.lassoPointer('right').x < 0, 'lasso keeps the offscreen sample without clamping')
   tracker.__observe({ handedness: [[{ categoryName: 'Right' }]], landmarks: [hand(0.3, 0.5)] }, time)
   time += 0.5
   assert.equal(tracker.hand('right'), null, 'stale frames must not remain usable')
+  assert.equal(tracker.lassoPointer('right'), null)
 }
 
 {
@@ -559,4 +562,26 @@ console.log('overlay box tests passed')
   time += 1.6
   tracker.__observe({ handedness: [], landmarks: [] }, time)
   assert.equal(tracker.pointer('right').tracking, 'lost', 'confirmed loss freezes the cursor instead of blinking')
+}
+
+{
+  let time = 1
+  const tracker = createCameraTracker({ now: () => time })
+  const hand = (x, y) => Array.from({ length: 21 }, () => ({ x, y, z: 0 }))
+  const right = { categoryName: 'Right' }
+  const left = { categoryName: 'Left' }
+  for (let i = 0; i <= 21; i++) {
+    time = 1 + i / 10
+    tracker.__observe({ handedness: [[right]], landmarks: [hand(0.32, 0.7)] }, time)
+    assert.equal(tracker.updatePointerCentering(true, true), false)
+  }
+  for (let i = 0; i <= 20; i++) {
+    time = 4 + i / 10
+    tracker.__observe({ handedness: [[right], [left]], landmarks: [hand(0.32, 0.7), hand(0.66, 0.63)] }, time)
+    assert.equal(tracker.updatePointerCentering(true, true), i === 20)
+  }
+  for (const role of ['left', 'right']) {
+    assert.equal(tracker.pointer(role).x, 0.5)
+    assert.equal(tracker.pointer(role).y, 0.5)
+  }
 }

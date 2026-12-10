@@ -77,3 +77,14 @@ assert.equal(conductor.tap(1.24), null, "an extra motion between beats must not 
 assert.equal(conductor.tap(1.8).bpm, 75)
 for (let i = 1; i <= 8; i++) conductor.tap(1.8 + i * 1.28)
 assert.ok(Math.abs(conductor.bpm - 60 / 1.28) < 1, "follow a sustained rallentando")
+
+const fastConductor = createConductor()
+for (let i = 0; i <= 12; i++) fastConductor.tap(i * 60 / 140)
+assert.ok(Math.abs(fastConductor.bpm - 70) < 1, "passing motions between beats can be read as subdivisions")
+const accelerating = createConductor()
+let time = 0
+accelerating.tap(time)
+for (const bpm of [95, 115, 130, 145, 150]) {
+  for (let i = 0; i < 8; i++) accelerating.tap(time += 60 / bpm)
+}
+assert.ok(accelerating.bpm > 139 && accelerating.bpm <= 140, "a steady acceleration can reach the 140 BPM cap")

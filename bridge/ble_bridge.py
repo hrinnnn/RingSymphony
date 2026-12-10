@@ -21,6 +21,8 @@ TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 NORMAL_NOTIFICATIONS = bytes.fromhex("2c 00 00")
 IMU_START = b"\x21\x00" + struct.pack("<HHHBB", 200, 200, 2000, 16, 10) + b"\x00\x00"
 IMU_STOP = bytes.fromhex("21 01")
+IMU_START_TIMEOUT = 3.0
+IMU_IDLE_TIMEOUT = 2.0
 HEADER = struct.Struct("<BBHBI")
 SIX_AXES = struct.Struct("<6h")
 ACC_SCALE = 9.80665 / 2048
@@ -158,11 +160,16 @@ async def connect_ring(bridge, ring, device):
     from bleak import BleakClient
 
     disconnected = asyncio.Event()
+    clock = asyncio.get_running_loop().time
+    last_imu = None
 
     def on_data(_sender, data):
+        nonlocal last_imu
         host_received_ms = time.time_ns() / 1_000_000
         try:
             for message in ring.messages(data, host_received_ms):
+                if message["type"] == "imu":
+                    last_imu = clock()
                 bridge.publish(message)
         except ValueError as error:
             LOG.debug("%s ignored a notification: %s", ring.address, error)
@@ -178,7 +185,20 @@ async def connect_ring(bridge, ring, device):
                 ring.connected = True
                 bridge.publish(bridge.status())
                 LOG.info("%s connected (%s)", ring.name, ring.address)
-                await disconnected.wait()
+                deadline = clock() + IMU_START_TIMEOUT
+                while not disconnected.is_set():
+                    if last_imu is not None:
+                        deadline = last_imu + IMU_IDLE_TIMEOUT
+                    remaining = deadline - clock()
+                    if remaining <= 0:
+                        reason = "no initial IMU data" if last_imu is None else "IMU stream stalled"
+                        LOG.warning("%s: %s; restarting BLE connection", ring.name, reason)
+                        break
+                    try:
+                        await asyncio.wait_for(disconnected.wait(), remaining)
+                    except asyncio.TimeoutError:
+                        # A valid sample may have moved the deadline while we waited.
+                        pass
             finally:
                 try:
                     await asyncio.wait_for(client.write_gatt_char(RX, IMU_STOP, response=False), timeout=1)

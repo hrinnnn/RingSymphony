@@ -53,3 +53,20 @@ assert.equal(cameraTrail(theta => [6 * Math.cos(theta), 8 * Math.sin(theta)]), n
 assert.equal(cameraTrail(theta => [8 * Math.cos(theta), 100 * Math.sin(theta)]), null, 'palm lifts and vertical beat rebounds cannot select')
 assert.equal(cameraTrail(theta => [80 * Math.cos(theta), 90 * Math.sin(theta * 2)]), null, 'a two-lobed conducting pattern cannot select')
 assert.equal(cameraTrail(circlePath, i => i * 0.045 + (i >= 18 ? 0.5 : 0)), null, 'lost camera frames cannot bridge a loop')
+
+function drawAtEdge(gapEdge, arc = 1) {
+  const detector = createCameraLasso()
+  for (let i = 0; i <= 48; i++) {
+    const angle = Math.PI + i / 48 * 2 * Math.PI * arc
+    const x = 1120 + 99 * Math.cos(angle), y = 360 + 92 * Math.sin(angle)
+    if (x > 1200) continue
+    const trail = detector.push({ x, y, t: i * 0.04, edge: x > 1160 ? gapEdge : null }, 55)
+    if (trail) return trail
+  }
+  return null
+}
+const edgeRegion = drawAtEdge('right')
+assert.ok(edgeRegion, 'an otherwise round loop can reconnect after a brief gap along one edge')
+assert.deepEqual(lassoParts(edgeRegion, [{ part: 'piano', x: 1160, y: 360 }]), ['piano'])
+assert.equal(drawAtEdge(null), null, 'a comparably long interior gap does not bridge')
+assert.equal(drawAtEdge('right', 0.75), null, 'an edge gap cannot turn an open arc into a circle')

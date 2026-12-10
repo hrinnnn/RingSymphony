@@ -227,14 +227,28 @@ export function createCameraTracker({
     get pointerGain() { return pointer.gain },
     setPointerGain: value => pointer.setGain(value),
     resetPointerCentering: () => pointer.reset(),
-    updatePointerCentering(active) {
+    updatePointerCentering(active, requireBoth = false) {
       const time = now()
       const aspect = video?.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 1
-      return ['left', 'right'].map(hand => pointer.settle(hand, active ? pointerPresence.read(hand, time) : null, aspect))
-        .some(Boolean)
+      const frames = ['left', 'right'].map(hand => active ? pointerPresence.read(hand, time) : null)
+      const bothVisible = frames.every(frame => frame?.tracking === 'tracking')
+      const settled = ['left', 'right'].map((hand, i) =>
+        pointer.settle(hand, requireBoth && !bothVisible ? null : frames[i], aspect))
+      return requireBoth ? bothVisible && settled.every(Boolean) : settled.some(Boolean)
     },
     pointer(role) {
-      return pointer.sample(role, pointerPresence.read(role, now()))
+      const frame = pointerPresence.read(role, now())
+      return frame ? { ...pointer.sample(role, frame), rawX: frame.x, rawY: frame.y } : null
+    },
+    lassoPointer(role) {
+      const frame = buffers[role]?.at(-1)
+      if (!frame || now() - frame.t > 0.24) return null
+      // Edge landmarks can remain usable after the hand leaves the preview.
+      // Do not feed them into the visible cursor, calibration, or point aiming.
+      const distances = [frame.x, 1 - frame.x, frame.y, 1 - frame.y]
+      const distance = Math.min(...distances)
+      const edge = distance < 0.12 ? ['left', 'right', 'top', 'bottom'][distances.indexOf(distance)] : null
+      return { ...pointer.sample(role, frame), edge }
     },
     get video() { return video },
     status: () => ({ ...state, hands: { ...state.hands }, boxes: state.boxes.map((b) => ({ ...b })) }),

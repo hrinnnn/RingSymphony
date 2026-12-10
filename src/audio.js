@@ -78,8 +78,8 @@ function ensure() {
   // The pulse is not a section: it bypasses the gates and the dynamics so the beat is always audible.
   synths.kick = new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3, envelope: { attack: 0.001, decay: 0.22, sustain: 0, release: 0.05 } })
   synths.tick = new Tone.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.02 } })
-  synths.kick.volume.value = -1
-  synths.tick.volume.value = -10
+  synths.kick.volume.value = -8
+  synths.tick.volume.value = -16
   parts = { synths, samplers, gates, meters, master, output, samplesReady: Promise.all(ready) }
 }
 
@@ -121,8 +121,9 @@ function scheduleEvents(events, hooks) {
 
 function resetTransport(bpm, meter) {
   playbackStart = null
-  Tone.Transport.stop()
+  Tone.Transport.stop(Tone.immediate())
   Tone.Transport.cancel()
+  Tone.Draw.cancel(0)
   Tone.Transport.loop = false
   Tone.Transport.bpm.cancelScheduledValues(0)
   Tone.Transport.bpm.value = bpm
@@ -314,7 +315,11 @@ export function playFree(selected = PARTS) {
     Tone.Draw.schedule(() => finishFree(session, run), time + 1)
   }, atBeat(FREE_SCORE.endBeat))
   playbackStart = Tone.now() + 0.025
-  Tone.Transport.start(playbackStart)
+  // If the conductor starts only late-entering voices, skip the preceding
+  // rests instead of starting a silent performance.
+  const firstBeat = FREE_SCORE.notes.reduce((first, note) =>
+    run.open.has(note.part) ? Math.min(first, note.beat) : first, Infinity)
+  Tone.Transport.start(playbackStart, atBeat(Number.isFinite(firstBeat) ? firstBeat : 0))
   return true
 }
 
@@ -425,6 +430,7 @@ export function stopLevel() {
   freeSession = undefined
   Tone.Transport.stop(Tone.immediate())
   Tone.Transport.cancel()
+  Tone.Draw.cancel(0)
 }
 
 export function transportSeconds() {

@@ -16,13 +16,13 @@ class Instrument {
   releases = 0
   releaseAll() { this.releases++ } getValue() { return 0 }
 }
-let startAt = 0, oldTimeReads = 0, transportStarts = 0
+let startAt = 0, startOffset, oldTimeReads = 0, transportStarts = 0
 const scheduled = new Map()
 const raw = { currentTime: 100, baseLatency: 0.02, outputLatency: 0.03 }
 const transport = { PPQ: 192, bpm: { ...param(), linearRampToValueAtTime() {} },
   ticks: 0, stop() {}, cancel() { scheduled.clear() }, schedule() {},
   scheduleOnce(callback, at) { scheduled.set(at, callback) },
-  start(at) { startAt = at; transportStarts++ },
+  start(at, offset) { startAt = at; startOffset = offset; transportStarts++ },
   getSecondsAtTime(at) { if (at < startAt) { oldTimeReads++; return 999 } return at - startAt },
   getTicksAtTime(at) { if (at < startAt) { oldTimeReads++; return 999 * 192 } return (at - startAt) * 192 },
 }
@@ -30,9 +30,9 @@ globalThis.__audioSessionTest = {
   Tone: { start: async () => {}, getContext: () => ({ rawContext: raw }), now: () => raw.currentTime + 0.1,
     immediate: () => raw.currentTime, Transport: transport, Reverb: Instrument, Gain: Instrument,
     Synth: Instrument, PolySynth: Instrument, MembraneSynth: Instrument, Meter: Instrument, Sampler: Instrument,
-    Time: value => ({ toSeconds: () => typeof value === 'number' ? value : 2 }), Draw: { schedule() {} } },
+    Time: value => ({ toSeconds: () => typeof value === 'number' ? value : 2 }), Draw: { schedule() {}, cancel() {} } },
   audibleContextTime, PARTS: ['piano', 'cello', 'violin', 'flute', 'horn'], pieceEvents: () => [], eventsFor: () => [],
-  FREE_BPM: 100, FREE_METER: 3, FREE_SCORE: { endBeat: 12, notes: [] },
+  FREE_BPM: 100, FREE_METER: 3, FREE_SCORE: { endBeat: 12, notes: [{ part: 'violin', beat: 7 }, { part: 'piano', beat: 0 }] },
   FREE_GAINS: { piano: 1, cello: 1, violin: 1, flute: 1, horn: 1 },
   articulatedDuration: () => 1, freeVoice: () => ({}), phaseTarget: () => 100,
 }
@@ -100,6 +100,7 @@ audio.stopLevel()
 await audio.startFree({})
 const ensemble = globalThis.__audioSessionTest.PARTS
 assert.equal(audio.playFree(ensemble), true)
+assert.equal(startOffset, '0i', 'the whole ensemble still starts from the opening')
 const fullRun = audio.freeMix()
 const survivors = ensemble.filter(part => part !== 'piano')
 const untouched = survivors.map(part => ({ part, releases: fullRun.voices[part].releases,
@@ -118,6 +119,10 @@ for (const { part, releases, gate, ramps } of untouched) {
 assert.deepEqual(fullRun.pending.get('violin'), { open: false, beat: 10 }, 'unrelated queued changes survive a local stop')
 assert.deepEqual(audio.queueFreeSections([], false, true), [], 'empty targets never mute the ensemble')
 assert.deepEqual([...fullRun.open], survivors)
+audio.stopLevel()
+await audio.startFree({})
+assert.equal(audio.playFree(['violin']), true)
+assert.equal(startOffset, `${7 * transport.PPQ}i`, 'a late-entering single voice starts at its first note')
 audio.stopLevel()
 delete globalThis.__audioSessionTest
 console.log('Audio session boundaries: first entry, retry, switching pieces and free mode cannot read the preceding song time')
