@@ -45,6 +45,7 @@ export const DEFAULTS = {
   fistLockout: 1.0,
   // strike: sharp linear-acceleration impulse (§6.1 ⑦)
   strikeAcc: 10,
+  gentleStrikeAcc: 7,
   strikeGap: 0.5,
   // palm: vertical velocity (§6.1 ⑥), sign decided shortly after the hand starts to move
   palmSpeed: 0.35,
@@ -229,7 +230,7 @@ export function createFistDetector(options = {}) {
         return { type: "fist", t, jerk }
       }
       // Sparse streams can miss the impulse outright. Accept a weaker recovery
-      // only at a written cutoff, where a rapid rise, impact and stop must agree.
+      // only when the controller can act on a cutoff and a rapid rise, impact and stop agree.
       if (shock && (t - shock.t > 0.13 || linearAcc > 10)) shock = null
       if (shock && speed <= shock.speed * 0.55) {
         const candidate = shock
@@ -254,8 +255,8 @@ export function createFistDetector(options = {}) {
           shock = { t, speed, jerk: (speed - start.speed) / (t - start.t) * (180 / Math.PI) }
         }
       }
-      // A short impulse can disappear in the longer average. Keep it separate so it
-      // can only confirm a written cutoff and cannot mute beats or end free conducting.
+      // A short impulse can disappear in the longer average. Require a confirmed
+      // cutoff target and a stop before reporting it.
       if (shortShock && t - shortShock.t > 0.075) shortShock = null
       if (confirmShortFist && (t > sparseThrough || linearAcc <= 10) && t - Math.max(last, lastShort) > o.fistLockout) {
         const short = samples.length >= 3 ? samples.at(-2) : null
@@ -302,7 +303,7 @@ export function createLeftDetector(options = {}) {
   let still = 0
   return {
     get vUp() { return vUp },
-    push(frame) {
+    push(frame, pointDue) {
       const { t, acc, gyr } = frame
       const gap = lastT === null ? 0.005 : t - lastT
       const dt = Math.min(0.02, Math.max(0.001, gap))
@@ -313,15 +314,20 @@ export function createLeftDetector(options = {}) {
       const aUp = dot(lin, up)
       const out = []
 
-      smooth.push(mag)
+      const angularSpeed = norm(gyr)
+      smooth.push({ mag, vertical: Math.abs(aUp), angularSpeed })
       if (smooth.length > 5) smooth.shift()
-      const m = smooth.reduce((s, x) => s + x, 0) / smooth.length
-      if (m > o.strikeAcc && t - lastStrike > o.strikeGap) {
+      const m = smooth.reduce((sum, sample) => sum + sample.mag, 0) / smooth.length
+      // A waiting entrance lets a light, mostly horizontal impulse count when the wrist stays steady.
+      const gentle = pointDue && m > o.gentleStrikeAcc && m <= o.strikeAcc &&
+        smooth.every(sample => sample.vertical <= sample.mag * 0.4 && sample.angularSpeed <= 2) &&
+        pointDue()
+      if ((m > o.strikeAcc || gentle) && t - lastStrike > o.strikeGap) {
         if (!strikeRising || m > strikePeak) { strikePeak = m; strikeT = t }
         strikeRising = true
       } else if (strikeRising && m < 0.8 * strikePeak) {
         strikeRising = false
-        if (strikeT - lastStrike > o.strikeGap) {
+        if (strikeT - lastStrike > o.strikeGap && (strikePeak > o.strikeAcc || pointDue?.())) {
           lastStrike = strikeT
           out.push({ type: "strike", t: strikeT, strength: strikePeak })
         }
@@ -331,7 +337,7 @@ export function createLeftDetector(options = {}) {
       // Leaky integration; reset when the hand is clearly at rest so drift does not build up.
       vUp += aUp * dt
       vUp *= Math.exp(-dt / 0.7)
-      if (mag < 0.5 && norm(gyr) < 0.4) {
+      if (mag < 0.5 && angularSpeed < 0.4) {
         still += dt
         if (still > 0.15) vUp = 0
       } else still = 0
@@ -378,7 +384,7 @@ export function createHandDetector(hand, options = {}) {
       motion = createLeftDetector(options)
       resetCircle()
     },
-    push(frame, confirmShortFist) {
+    push(frame, confirmShortFist, pointDue) {
       const out = []
       const w = norm(frame.gyr)
       const linear = frame.up ? frame.acc.map((value, i) => value - G * frame.up[i]) : null
@@ -392,7 +398,7 @@ export function createHandDetector(hand, options = {}) {
       if (loop) out.push(loop)
       const b = beat.push(frame.t, w)
       if (b) out.push(b)
-      out.push(...motion.push(frame))
+      out.push(...motion.push(frame, pointDue))
       return out.map((event) => ({ ...event, hand }))
     },
   }

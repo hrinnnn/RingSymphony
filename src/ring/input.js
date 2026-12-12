@@ -53,6 +53,7 @@ export function createRingInput({
   // is not mistaken for a return stroke. Kept as a callback to leave this module chart-agnostic.
   cueDue = () => false,
   cutoffDue,
+  pointDue,
   // Asked what the camera saw for a hand at a page-clock time, returning a verdict or null.
   // A callback for the same reason as cueDue: this module stays free of the DOM and of MediaPipe,
   // so it still runs under Node for the replay tests.
@@ -494,7 +495,8 @@ export function createRingInput({
     const confirmShortFist = cutoffDue
       ? (at = t) => cutoffDue(ring.hand, Math.max(0, arrival - (at + ring.offset)) + compensation)
       : undefined
-    const events = ring.detector.push({ t, acc: message.acc, gyr, up: ring.gravity.up }, confirmShortFist)
+    const canCuePoint = pointDue && !palmAutomatic ? () => pointDue(ring.hand) : undefined
+    const events = ring.detector.push({ t, acc: message.acc, gyr, up: ring.gravity.up }, confirmShortFist, canCuePoint)
     if (!capturing && !automatic) previewBeat(ring, t, arrival)
     for (const event of events) {
       const detectionDelayMs = Math.round(Math.max(0, t - event.t) * 1000)
