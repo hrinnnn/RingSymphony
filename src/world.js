@@ -15,6 +15,7 @@ const LILAC = WINE
 const BUTTER = BRASS
 const SKY = SILVER
 export const SECTION_COLOR = { violin: GOLD, flute: SILVER, horn: BRASS, cello: WINE, piano: CREAM }
+const chamberFloorColor = { violin: 0x527da1, flute: 0x608c6b, horn: 0xc09b56, cello: 0xa04652, piano: 0xd58da3 }
 const toonRamp = new THREE.DataTexture(new Uint8Array([150, 150, 150, 255, 215, 215, 215, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat)
 toonRamp.minFilter = THREE.NearestFilter
 toonRamp.magFilter = THREE.NearestFilter
@@ -705,7 +706,8 @@ export function createWorld(canvas, laneCanvas) {
     g.globalAlpha = 1
   }, 128, 128)
   const halos = [...players, ...chamberPlayers].map((person) => {
-    const color = SECTION_COLOR[person.userData.part]
+    const isChamber = person.parent === chamber
+    const color = (isChamber ? chamberFloorColor : SECTION_COLOR)[person.userData.part]
     const disc = mesh(scene, new THREE.CircleGeometry(0.5, 40), glow(color, 0), person.position.x, person.position.y + 0.026, person.position.z + 0.17)
     disc.rotation.x = -Math.PI / 2; disc.castShadow = false; disc.receiveShadow = false
     const ring = mesh(disc, new THREE.RingGeometry(0.5, 0.58, 48), glow(0xffffff, 0))
@@ -718,6 +720,20 @@ export function createWorld(canvas, laneCanvas) {
     selectionGlow.renderOrder = 2
     selectionGlow.visible = false
     disc.userData = { halo: true, part: null, of: person.userData.part, chamber: person.parent === chamber, ring, selectionGlow }
+    if (isChamber) {
+      const arcs = new THREE.Group()
+      disc.add(arcs)
+      const segment = new THREE.RingGeometry(0.61, 0.64, 12, 1, 0, Math.PI / 3)
+      const ivory = glow(0xe7d9bd, 0.85)
+      for (let i = 0; i < 4; i++) {
+        const arc = mesh(arcs, segment, ivory)
+        arc.rotation.z = i * Math.PI / 2
+        arc.castShadow = false
+        arc.receiveShadow = false
+      }
+      arcs.visible = false
+      disc.userData.hoverArcs = arcs
+    }
     disc.visible = !disc.userData.chamber
     disc.renderOrder = 1
     return disc
@@ -1094,6 +1110,16 @@ export function createWorld(canvas, laneCanvas) {
     halos.forEach((disc) => {
       const part = disc.userData.of
       const selected = sections.selected.has(part)
+      if (disc.userData.chamber && sections.hovered) {
+        disc.material.opacity = playing.has(part) ? 0.42 : 0
+        const ring = disc.userData.ring.material
+        ring.color.setHex(0xe7d9bd)
+        ring.opacity = selected ? 0.85 : 0
+        disc.userData.hoverArcs.visible = sections.hovered.has(part)
+        disc.userData.selectionGlow.visible = false
+        disc.scale.setScalar(1.19)
+        return
+      }
       const pending = sections.pending.has(part)
       const pointing = pointCues?.has(part)
       const soloing = sections.solo?.has(part)

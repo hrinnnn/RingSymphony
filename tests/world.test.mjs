@@ -64,6 +64,18 @@ for (const player of world.players) {
 }
 console.log('Camera projection and musician raycast picking: all 13 pass')
 world.showChamber(true)
+const chamberCello = scene.children.find(child => child.visible && child.userData.halo && child.userData.of === 'cello')
+for (const sounding of [false, true]) {
+  for (const selected of [false, true]) {
+    for (const hovered of [false, true]) {
+      const celloSet = active => new Set(active ? ['cello'] : [])
+      world.update(0, celloSet(sounding), { selected: celloSet(selected), hovered: celloSet(hovered), pending: new Map() })
+      assert.equal(chamberCello.material.opacity, sounding ? 0.42 : 0)
+      assert.equal(chamberCello.userData.ring.material.opacity > 0, selected)
+      assert.equal(chamberCello.userData.hoverArcs.visible, hovered)
+    }
+  }
+}
 for (const [w, h] of [[1440, 900], [390, 844]]) {
   width = w; height = h; world.resize()
   world.update(0.3, new Set(['violin', 'flute', 'horn', 'cello', 'piano']))

@@ -1356,19 +1356,19 @@ function freeLoop() {
       solo, ducked: Boolean(run?.solo && open.has(part) && !solo), level: levels[part] }]
   }))
   hud.update(view)
-  const selected = new Set(previewSelection)
+  const hovered = new Set()
   const at = ringEventAt(0)
   for (const hand of FREE_HANDS) {
     const hover = freeAims[hand] && aimedSection(hand)
     const history = freeHovers[hand]
     while (history.length && at - history[0].at > 0.6) history.shift()
     if (hover) {
-      selected.add(hover)
+      hovered.add(hover)
       if (!ringLassos[hand]) history.push({ at, part: hover })
     }
   }
   world.update(beats * 60 / FREE_BPM, open, {
-    selected, pending, solo: run?.solo ? new Set([run.solo]) : null, dynamics: currentDynamics(),
+    selected: previewSelection, hovered, pending, solo: run?.solo ? new Set([run.solo]) : null, dynamics: currentDynamics(),
     beatPhase: beats % 1, beatHz: FREE_BPM / 60,
   })
   sampleFreeCapture()
