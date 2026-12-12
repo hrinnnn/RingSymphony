@@ -7,7 +7,7 @@ const DIRS = { 3: ["down", "right", "up"], 4: ["down", "left", "right", "up"] }
 export const PIECES = [
   { id: "canon", title: "卡农", sub: "PACHELBEL　/　4:4　/　55 BPM · 挥拍 110", strokesPerBeat: 2, meter: score.canon.meter, bpm: score.canon.bpm, bars: 15, endBeat: 14 * 4 + 1, tag: "入门" },
   { id: "joy", title: "欢乐颂", sub: "BEETHOVEN　/　4:4　/　100 BPM", meter: score.joy.meter, bpm: score.joy.bpm, bars: score.joy.bars, tag: "基础" },
-  { id: "danube", title: "蓝色多瑙河", sub: "STRAUSS　/　3:4　/　150 BPM", meter: score.danube.meter, bpm: score.danube.bpm, bars: score.danube.bars, tag: "圆舞" },
+  { id: "danube", title: "蓝色多瑙河", sub: "STRAUSS　/　3:4　/　150 BPM", meter: score.danube.meter, bpm: score.danube.bpm, bars: score.danube.bars, endBeat: 32 * 3 + 2, cutOnRelease: true, tag: "圆舞" },
   { id: "nachtmusik", title: "小夜曲", sub: "MOZART　/　4:4　/　132 BPM", meter: score.nachtmusik.meter, bpm: score.nachtmusik.bpm, bars: 35, endBeat: 34 * 4 + 1, tag: "快板" },
 ]
 
@@ -32,7 +32,11 @@ export function buildPieceChart(piece = PIECES[0]) {
   const strokesPerBeat = piece.strokesPerBeat ?? 1
   const beatStep = beat / strokesPerBeat
   const countIn = piece.meter * beat
-  const musicEnd = countIn + (piece.endBeat ?? piece.bars * piece.meter) * beat
+  const endBeat = piece.endBeat ?? piece.bars * piece.meter
+  const musicEnd = countIn + endBeat * beat
+  // Close on the final beat. A written chord can ring through that beat, while
+  // Danube's third beat is the release of the preceding chord.
+  const cutTime = countIn + (piece.cutOnRelease ? endBeat : endBeat - 1) * beat
   const at = (bar, inBar) => countIn + (bar * piece.meter + inBar) * beat
   const cues = []
   for (const phrase of PHRASES[piece.id]) {
@@ -55,7 +59,7 @@ export function buildPieceChart(piece = PIECES[0]) {
       if (cue.kind === "swell") cues.push({ kind: "dynamics", hand: "both", direction: cue.dir, parts: cue.parts, time, until: time + cue.beats * beat })
     }
   }
-  cues.push({ kind: "cut", hand: "both", time: musicEnd })
+  cues.push({ kind: "cut", hand: "both", time: cutTime })
   cues.sort((a, b) => a.time - b.time)
   return {
     ...piece,
@@ -64,7 +68,7 @@ export function buildPieceChart(piece = PIECES[0]) {
     countIn,
     cues,
     musicEnd,
-    duration: musicEnd + 1.4,
+    duration: musicEnd,
     study: piece,
     entries: ENTRIES[piece.id],
     phrases: PHRASES[piece.id],

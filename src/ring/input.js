@@ -937,6 +937,7 @@ export function createRingInput({
             // The camera stamps its frames on the page clock, so it needs this to compare them
             // against ring events, which carry device time.
             offset: ring.offset,
+            transportConnected: ring.connected,
             connected: present(ring),
             rate: present(ring) ? ring.rate : 0,
             activity: ring.activity,

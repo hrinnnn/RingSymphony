@@ -8,6 +8,7 @@ __pycache__/
 .env.*
 !.env.example
 .DS_Store
+bridge/rings.local.txt
 
 # Exported camera disagreement logs hold webcam-derived hand positions; keep them local.
 camera-log-*.json

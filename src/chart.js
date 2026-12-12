@@ -54,7 +54,7 @@ export function buildChart(study = STUDIES[0]) {
   // the section is visible and keeps rising with the swell instead of flashing past in 0.4s.
   for (const { direction, bar, beat: inBar } of study.dynamics) {
     const time = at(bar, inBar)
-    cues.push({ kind: "dynamics", hand: "left", direction, parts: "all", time, until: time + 3 * beat })
+    cues.push({ kind: "dynamics", hand: "both", direction, parts: "all", time, until: time + 3 * beat })
   }
   cues.sort((a, b) => a.time - b.time)
   return { bpm, meter, beat, countIn, bars, cues, duration: countIn + bars * meter * beat, study }

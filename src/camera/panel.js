@@ -31,23 +31,29 @@ function writePref(storage, value) {
   }
 }
 
-export function createCameraPanel({ tracker, log, chip, host, offer, storage = globalThis.localStorage }) {
+export function createCameraPanel({ tracker, log, chip, host, offer, freePreview, storage = globalThis.localStorage }) {
   let open = false
+  let freeMode = false
+  const liveVideo = freePreview?.querySelector("video")
+  function renderFreePreview(status) {
+    if (!freePreview) return
+    const stream = freeMode && status.state === "on" ? tracker.video?.srcObject : null
+    if (liveVideo.srcObject !== (stream || null)) liveVideo.srcObject = stream || null
+    freePreview.hidden = !stream
+  }
   host.innerHTML = `
     <div class="panel-head"><h3>摄像头</h3><button type="button" class="panel-close" data-act="camera-close" aria-label="关闭摄像头设置">×</button></div>
     <div class="ring-calibration ring-camera">
       <strong>摄像头（可选）</strong>
-      <p>自由模式用摄像头定位光标，按住同手指环按钮移动圈选、松开确认。关卡可只用指环；自由模式也可用鼠标圈选。</p>
+      <p>自由模式用摄像头定位光标，绕着乐手画一整圈即可选中。也可以按住同手指环按钮或用鼠标圈选。</p>
       <button type="button" data-act="camera-toggle">开启摄像头</button>
       <p class="ring-camera-status" aria-live="polite"></p>
       <div class="camera-preview" hidden>
         <div class="camera-frame"><canvas class="camera-overlay"></canvas></div>
-        <p class="camera-hint">双手自然放在画面中央，点「光标回中」。小幅移动即可圈选；容易碰到边缘时调大移动倍率。灰色光标表示跟丢并停在原处，恢复后松开按钮重试。</p>
+        <p class="camera-hint">自由指挥起奏前，让手在自然的准备位置静止约 2 秒，光标会自动回中。小幅移动即可圈选；容易碰到边缘时调大移动倍率。灰色光标表示跟丢并停在原处，恢复后松开按钮重试。</p>
       </div>
       <label class="setting-row"><span>光标移动倍率</span><b class="camera-pointer-value"></b></label>
       <input class="camera-pointer-gain" type="range" min="1" max="2.4" step="0.1" aria-label="光标移动倍率">
-      <button type="button" data-act="camera-recenter">光标回中</button>
-      <p class="camera-pointer-note" aria-live="polite"></p>
       <p class="camera-mismatch" hidden>左右手似乎反了：画面里的左右与戒指的左右不一致，请检查戒指戴在哪只手上，或点「交换左右」。</p>
       <details class="camera-debug">
         <summary>摄像头判断统计</summary>
@@ -71,7 +77,6 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
   const logNote = host.querySelector(".camera-log-note")
   const pointerGain = host.querySelector(".camera-pointer-gain")
   const pointerValue = host.querySelector(".camera-pointer-value")
-  const pointerNote = host.querySelector(".camera-pointer-note")
   pointerGain.addEventListener("input", () => {
     tracker.setPointerGain?.(Number(pointerGain.value))
     pointerValue.textContent = `${(tracker.pointerGain ?? 1.4).toFixed(1)}×`
@@ -79,6 +84,7 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
 
   function render() {
     const status = tracker.status()
+    renderFreePreview(status)
     pointerGain.value = String(tracker.pointerGain ?? 1.4)
     pointerValue.textContent = `${(tracker.pointerGain ?? 1.4).toFixed(1)}×`
     const count = (status.hands.left ? 1 : 0) + (status.hands.right ? 1 : 0)
@@ -149,10 +155,6 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
   host.addEventListener("click", async (event) => {
     const act = event.target.closest("[data-act]")?.dataset.act
     if (act === "camera-close") setOpen(false)
-    else if (act === "camera-recenter") {
-      const count = tracker.recenterPointers?.() ?? 0
-      pointerNote.textContent = count ? `已将 ${count} 只手的当前位置设为光标中心` : "请先让摄像头看到手"
-    }
     else if (act === "camera-toggle") {
       await toggleCamera()
     } else if (act === "camera-export") {
@@ -248,6 +250,11 @@ export function createCameraPanel({ tracker, log, chip, host, offer, storage = g
   return {
     render,
     close: () => setOpen(false),
+    setFreeMode(value) {
+      if (freeMode === value) return
+      freeMode = value
+      renderFreePreview(tracker.status())
+    },
     // Shown once, on the home screen, because a camera that is "recommended" but only reachable
     // through a panel is not discoverable. getUserMedia is never called before this is answered:
     // asking the browser for permission before explaining why is the nagging the design forbids.

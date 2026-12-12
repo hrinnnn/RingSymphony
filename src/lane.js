@@ -117,7 +117,7 @@ export function createLane(canvas) {
     if (spacing) g.letterSpacing = "0px"
   }
 
-  function effects(now) {
+  function effects(now, players) {
     const nowMs = performance.now()
     const drawn = new Set()
     for (let i = fx.length - 1; i >= 0; i -= 1) {
@@ -126,6 +126,19 @@ export function createLane(canvas) {
       item.born ??= nowMs
       const age = (nowMs - item.born) / 1000
       if (age >= 0.72) { fx.splice(i, 1); continue }
+      if (item.parts) {
+        const targets = item.parts === "all" ? players : players.filter(player => item.parts.includes(player.part))
+        if (!targets.length) continue
+        const x = targets.reduce((sum, target) => sum + target.x, 0) / targets.length
+        const y = Math.min(...targets.map(target => target.y)) - 48 - age * 12
+        const grade = GRADE[item.kind]
+        g.save()
+        g.globalAlpha = clamp01((0.72 - age) / 0.22)
+        const label = item.gesture ? `${item.gesture} · ${grade.text}` : grade.text
+        text(label, x, y, 19, grade.color, 800, 3, grade.ink, 10)
+        g.restore()
+        continue
+      }
       if (drawn.has(item.hand)) continue
       drawn.add(item.hand)
       const { x, y } = landings[item.hand]
@@ -158,19 +171,27 @@ export function createLane(canvas) {
     }
   }
 
-  function frame(now, chart) {
+  function frame(now, chart, players = []) {
     if (!width) resize()
     if (!width) return
     if (blank && (!chart || !fx.length)) return
     g.setTransform(ratio, 0, 0, ratio, 0, 0)
     g.clearRect(0, 0, width, height)
-    if (chart) effects(now)
+    if (chart) effects(now, players)
     blank = !chart || !fx.length
     canvas.laneRevision = (canvas.laneRevision ?? 0) + 1
   }
 
   // `delta` is the signed gesture error in seconds, negative = early.
   function hit(cue, kind, delta, reason) {
+    if (cue.kind === "cue" && kind !== "miss") {
+      fx.push({ parts: [cue.part], kind, time: -Infinity })
+      return
+    }
+    if (cue.kind === "dynamics") {
+      fx.push({ parts: cue.parts, gesture: cue.direction === "up" ? "渐强" : "渐弱", kind, time: -Infinity })
+      return
+    }
     if (cue.kind !== "beat") return
     const sec = Math.abs(delta ?? 0)
     const timing = reason ? { text: reason, color: "#f2dcae" } : kind !== "miss" && sec >= 0.025

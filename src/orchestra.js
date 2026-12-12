@@ -26,7 +26,7 @@ export const PHRASES = {
     { bar: 0, bars: 2, hand: "right" },
     { bar: 2, bars: 2, hand: "right", cues: [{ kind: "point", part: "violin", at: "2:0" }] },
     { bar: 4, bars: 2, hand: "right", cues: [{ kind: "point", part: "flute", at: "4:0" }] },
-    { bar: 6, bars: 2, hand: "both", cues: [{ kind: "point", part: "horn", at: "6:0" }] },
+    { bar: 6, bars: 2, hand: "right", cues: [{ kind: "point", part: "horn", at: "6:0" }] },
     { bar: 8, bars: 2, hand: "right" },
     { bar: 10, bars: 2, hand: "left", cues: [{ kind: "swell", dir: "up", parts: "all", at: "10:0", beats: 8 }] },
     { bar: 12, bars: 2, hand: "right", cues: [{ kind: "swell", dir: "down", parts: "all", at: "12:0", beats: 8 }] },

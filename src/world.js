@@ -1080,7 +1080,8 @@ export function createWorld(canvas, laneCanvas) {
     const t = performance.now() / 1000
     const dt = Math.min(0.1, Math.max(0, t - lastFrame)); lastFrame = t
     const ensemble = chamber.visible ? chamberPlayers : players
-    const { prompt: asked, pointCues } = sections
+    const { prompt: asked, pointCues, pointHit } = sections
+    const hitGlow = pointHit ? clamp01((pointHit.until - t) / 0.6) : 0
     const miss = sections.miss && sections.miss.until > t ? sections.miss : null
     const missLeft = miss ? Math.max(0, Math.min(1, (miss.until - t) / 0.45)) : 0
     const askedNames = asked ? (asked.parts === "all" ? sectionOrder : [].concat(asked.part || asked.parts || [])) : []
@@ -1097,6 +1098,7 @@ export function createWorld(canvas, laneCanvas) {
       const pointing = pointCues?.has(part)
       const soloing = sections.solo?.has(part)
       const flashing = miss?.parts.includes(part)
+      const confirmed = pointHit?.part === part ? hitGlow : 0
       const mood = Math.min(1.6, Math.max(0.55, sections.dynamics ?? 1))
       const energy = (mood - 0.55) / 1.05
       const pulse = Math.exp(-(sections.beatPhase ?? 0) * 6)
@@ -1110,9 +1112,9 @@ export function createWorld(canvas, laneCanvas) {
         ring.color.setHex(0xff4444)
         ring.opacity = missLeft
       } else {
-        ring.color.setHex(pointing || entrance > 0 ? 0xffdf95 : selected ? 0xfff1cd : 0xffffff)
+        ring.color.setHex(pointing || entrance > 0 || confirmed > 0 ? 0xffdf95 : selected ? 0xfff1cd : 0xffffff)
         const restingRing = playing.has(part) ? 0.18 + energy * 0.18 : 0
-        ring.opacity = Math.max(entrance, pointing ? 1 : selected || pending || prompted ? 0.8 : soloing ? 0.42 : restingRing)
+        ring.opacity = Math.max(entrance, confirmed, pointing ? 1 : selected || pending || prompted ? 0.8 : soloing ? 0.42 : restingRing)
       }
       disc.scale.setScalar(pointing ? 1.27 : pending || selected ? 1.19 : playing.has(part) ? 1 + pulse * 0.08 : 1)
       // One slow breath, well under the ring's brightness, so a selection is noticed at a
@@ -1208,6 +1210,10 @@ export function createWorld(canvas, laneCanvas) {
       const progress = pointCues?.get(part)
       pointMeter.group.visible = false
       const center = placements.get(part).center
+      if (pointHit?.part === part && hitGlow > 0) {
+        for (const person of playersOf(part)) targeted.push({ person, confirmed: hitGlow })
+        return
+      }
       if (progress !== undefined) {
         // The gesture meter floats just above the tallest head in the section,
         // so it belongs to the group instead of hovering near the ceiling.
@@ -1233,7 +1239,7 @@ export function createWorld(canvas, laneCanvas) {
         for (const person of playersOf(part)) targeted.push({ person, progress: undefined, missed: true })
       }
     }
-    targeted.forEach(({ person, progress, missed }, slot) => {
+    targeted.forEach(({ person, progress, missed, confirmed }, slot) => {
       const marker = targetMarkers[slot]
       if (!marker) return
       const active = progress !== undefined && !missed
@@ -1247,7 +1253,7 @@ export function createWorld(canvas, laneCanvas) {
         marker.group.position.copy(target)
       }
       marker.group.visible = true
-      marker.group.scale.setScalar(active ? 1.35 : 1.15)
+      marker.group.scale.setScalar(confirmed ? 1.15 + confirmed * 0.42 : active ? 1.35 : 1.15)
       // One slow breath, a couple of pixels at most, so the cue still feels alive.
       marker.crystal.position.y = Math.sin(t * 0.9 + slot * 1.6) * 0.012
       marker.gem.rotation.set(0.3, t * 0.7 + slot * 1.7, 0)
@@ -1255,9 +1261,9 @@ export function createWorld(canvas, laneCanvas) {
       marker.gem.material.color.setHex(missed ? 0xff7a7a : 0xfff6df)
       marker.halo.material.color.setHex(missed ? 0xff4d4d : 0xffe3a8)
       marker.beam.material.color.setHex(missed ? 0xff4d4d : 0xffe3a8)
-      marker.gem.material.opacity = missed ? missLeft : active ? 1 : 0.8
-      marker.halo.material.opacity = missed ? missLeft * 0.8 : active ? 0.75 : 0.4
-      marker.beam.material.opacity = missed ? missLeft * 0.3 : active ? 0.26 : 0.12
+      marker.gem.material.opacity = missed ? missLeft : confirmed ?? (active ? 1 : 0.8)
+      marker.halo.material.opacity = missed ? missLeft * 0.8 : confirmed ?? (active ? 0.75 : 0.4)
+      marker.beam.material.opacity = missed ? missLeft * 0.3 : confirmed ? confirmed * 0.32 : active ? 0.26 : 0.12
     })
     for (let i = targeted.length; i < targetMarkers.length; i++) targetMarkers[i].group.visible = false
     if (asked?.kind === "circle" && shown.length >= 2) {

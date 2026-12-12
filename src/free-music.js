@@ -45,7 +45,7 @@ export function createConductor() {
       const sorted = intervals.toSorted((a, b) => a - b)
       const middle = Math.floor(sorted.length / 2)
       const typical = sorted.length % 2 ? sorted[middle] : (sorted[0] + sorted[1]) / 2
-      bpm += (clamp(60 / typical, 40, 105) - bpm) * 0.52
+      bpm += (clamp(60 / typical, 40, 140) - bpm) * 0.52
       return { bpm }
     },
     stroke({ angularTravel, rise, peakSpeed }) {

@@ -42,14 +42,6 @@
           <div class="tally"><small id="tally-label">SCORE</small><span id="tally">0000</span></div>
           <div class="conducting-hud"><div class="beats"><i class="beat-dot"></i><i class="beat-dot"></i><i class="beat-dot"></i><i class="beat-dot"></i></div><p id="cue-hint">预备</p></div>
           <div id="mixer" aria-label="声部"></div>
-          <div id="tools" hidden>
-            <button type="button" data-act="start" class="candy pink"><b>起奏</b><small>向前一指</small><kbd>F</kbd></button>
-            <button type="button" data-act="stop" class="candy lilac"><b>停止</b><small>握拳</small><kbd>G</kbd></button>
-            <button type="button" data-act="up" class="candy butter"><b>渐强</b><small>手掌上抬</small><kbd>E</kbd></button>
-            <button type="button" data-act="down" class="candy sky"><b>渐弱</b><small>手掌下压</small><kbd>D</kbd></button>
-            <button type="button" data-act="solo" class="candy mint"><b>领奏</b><small>接过主旋律</small><kbd>S</kbd></button>
-            <button type="button" data-act="all" class="candy plain"><b>全选</b><small>全体乐手</small><kbd>A</kbd></button>
-          </div>
           <div id="conduct" hidden>
             <b id="conduct-title">指挥谱</b>
             <div id="conduct-marks"></div>
@@ -61,6 +53,7 @@
               <p class="stars" id="stars"></p>
               <p class="accuracy" id="accuracy"></p>
               <p class="counts" id="counts"></p>
+              <p class="counts" id="dynamics-results" hidden></p>
               <p class="timing" id="timing"></p>
               <div id="gesture-report" aria-label="传感器对照"></div>
               <div class="actions">
@@ -70,6 +63,9 @@
             </div>
           </div>
         </div>
+        <aside id="free-camera-preview" hidden aria-label="自由指挥摄像头预览">
+          <video autoplay muted playsinline aria-label="实时镜像画面"></video>
+        </aside>
         <p id="hint">空格或点按画布</p>
       </section>
     </div>
