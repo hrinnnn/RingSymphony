@@ -1,0 +1,1 @@
+../../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs

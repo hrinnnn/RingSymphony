@@ -1,0 +1,1 @@
+../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.js
