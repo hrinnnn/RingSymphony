@@ -132,3 +132,21 @@ for (const hand of ['left', 'right']) {
   assert.ok(events.some(event => event.type === 'strike' && event.hand === hand), `${hand} must report a button-free forward strike`)
 }
 console.log('both-hand strikes ok')
+
+function gentlePoint(hand, pointDue, acceleration, rotation = [0, 0, 0]) {
+  const detector = createHandDetector(hand)
+  const events = []
+  for (let i = 0; i < 60; i++) {
+    const moving = i >= 20 && i < 27
+    const acc = moving ? acceleration : [0, 0, 9.81]
+    events.push(...detector.push({ t: i * 0.005, acc, gyr: moving ? rotation : [0, 0, 0], up: [0, 0, 1] },
+      undefined, pointDue))
+  }
+  return events.filter(event => event.type === 'strike')
+}
+for (const hand of ['left', 'right']) {
+  assert.equal(gentlePoint(hand, () => false, [7.5, 0, 9.81]).length, 0, 'a light motion without a target does not cue an entrance')
+  assert.equal(gentlePoint(hand, () => true, [7.5, 0, 9.81]).length, 1, 'a light forward impulse cues an available entrance')
+  assert.equal(gentlePoint(hand, () => true, [0, 0, 17.31]).length, 0, 'a light vertical lift does not cue an entrance')
+  assert.equal(gentlePoint(hand, () => true, [7.5, 0, 9.81], [0, 3, 0]).length, 0, 'a rotating wrist does not qualify for a gentle point')
+}

@@ -6,6 +6,7 @@ import { createConductor, FREE_BARS, FREE_BPM, FREE_METER, FREE_SCORE } from '..
 import { buildPieceChart, PIECES } from '../src/repertoire.js'
 import { PART_INFO, PARTS } from '../src/mixer.js'
 import { createGestureLog } from '../src/ring/gesture-log.js'
+import { createFistDetector } from '../src/ring/detectors.js'
 import { createRingInput } from '../src/ring/input.js'
 import { GOOD } from '../src/judge.js'
 import { hasLassoArea, lassoParts, pathLength } from '../src/lasso.js'
@@ -19,7 +20,7 @@ const makeNode = () => ({
 })
 const node = id => { if (!nodes.has(id)) nodes.set(id, makeNode()); return nodes.get(id) }
 const keys = {}, audio = { now: 0, parts: new Set(), dynamics: 1, tempo: 60, ended: null, freeStarts: 0, freeStops: 0 }
-let nextFrame, pickedPart, aimedPart, ringGesture, ringMotion, ringPreview, ringCueDue, cutoffDue, levelDone
+let nextFrame, pickedPart, aimedPart, ringGesture, ringMotion, ringPreview, ringCueDue, cutoffDue, pointDue, levelDone
 let calibrationReady = true
 let palmCalibrationReady = true
 let palmCalibrationActive = false
@@ -62,7 +63,7 @@ globalThis.__controller = {
       audio.freeRun.open.delete(part)
       audio.freeRun.pending.delete(part)
     }
-    return list
+    return open ? list.filter(part => !audio.freeRun.open.has(part)) : list
   },
   queueFreeSolo: (part) => { audio.soloCommand = part; return true },
   setFreeSectionDynamics: (list, direction, duration) => {
@@ -74,7 +75,7 @@ globalThis.__controller = {
   setTempo: (bpm, age) => { audio.tempo = bpm; audio.strokeAge = age },
   partLevels: () => ({}), transportBeats: () => audio.beat ?? 0,
   transportSeconds: () => audio.now, songSeconds: () => audio.now, buildChart, STUDIES, GOOD: .4, PERFECT: .15, createWorld: () => world, createLane: () => lane, createSettings: () => settings, startPiece: async chart => { audio.now = 0; return chart }, buildPieceChart, PIECES,
-  startRing: ({ onGesture, onMotion, onPreview, cueDue, cutoffDue: confirmCutoff }) => { assert.equal(onMotion, undefined, 'the game must not subscribe to integrated IMU cursor movement'); ringGesture = onGesture; ringMotion = () => {}; ringPreview = onPreview; ringCueDue = cueDue; cutoffDue = confirmCutoff; return { reportError: error => ringErrors.push(error), clearTiming() {}, openPanel() { panelOpened = true }, input: { live: hand => ringLive.has(hand), snapshot: () => ({ direction: { ready: calibrationReady }, palmCalibration: { ready: palmCalibrationReady, active: palmCalibrationActive } }) } } },
+  startRing: ({ onGesture, onMotion, onPreview, cueDue, cutoffDue: confirmCutoff, pointDue: confirmPoint }) => { assert.equal(onMotion, undefined, 'the game must not subscribe to integrated IMU cursor movement'); ringGesture = onGesture; ringMotion = () => {}; ringPreview = onPreview; ringCueDue = cueDue; cutoffDue = confirmCutoff; pointDue = confirmPoint; return { reportError: error => ringErrors.push(error), clearTiming() {}, openPanel() { panelOpened = true }, input: { live: hand => ringLive.has(hand), snapshot: () => ({ direction: { ready: calibrationReady }, palmCalibration: { ready: palmCalibrationReady, active: palmCalibrationActive } }) } } },
   createMixerHud: () => ({ update() {} }), hasLassoArea, lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
   // The camera is optional and the controller must work with it absent, which is what these
   // inert stubs represent: a tracker that never has a verdict is the no-camera path.
@@ -652,11 +653,10 @@ now += 1000
 gesture('strike', 'right')
 assert.deepEqual([...audio.freeRun.open], ['violin'], 'unbuttoned right strike starts only the selection')
 assert.deepEqual(poses.at(-1), ['right', 'point', 'violin'])
-key('Escape')
 now += 1000
 cameraTo(550, 350, 'right')
 gesture('strike', 'right')
-assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: true }, 'right pointing uses the right cursor even with the left visible')
+assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: true }, 'after using the selection, right pointing targets the player under the right cursor')
 
 // Open drags must not select, and a lost hand cancels a loop until its button is released.
 key('Escape')
@@ -728,8 +728,8 @@ cameraEnabled = false
 ringLive.clear()
 console.log('Free camera lasso: bridge down, camera trail, calibration independence, up commit and late click pass')
 
-// A real lasso followed by overlapping beat/point/stop events keeps its target
-// and its place in the score throughout the whole command sequence.
+// A lasso targets the next entrance, and later commands can select a new target
+// while the score keeps playing.
 const priorFreeClock = performance.now
 let commandNow = priorFreeClock()
 performance.now = () => commandNow
@@ -743,16 +743,28 @@ for (const [x, y] of [[350, 250], [350, 450], [100, 450], [100, 250]]) cameraTo(
 ringButton('up', 'left')
 commandNow += 100
 const selectedStarts = audio.freeStarts
+assert.equal(pointDue('right'), true, 'a pending entrance enables gentle pointing after lasso release')
 gesture('beat', 'right', { dir: 'down' })
 assert.equal(audio.freeStarts, selectedStarts, 'a beat preceding the point cannot consume the lasso selection')
 gesture('strike', 'right')
 assert.deepEqual([...audio.freeRun.open], ['violin'])
 assert.equal(audio.freeStarts, selectedStarts + 1)
-gesture('strike', 'right')
-assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true }, 'repeated pointing never opens the unselected players')
 tick(10)
+assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'the point clears the lasso selection after the entrance')
+cameraTo(550, 350, 'right')
+ringButton('down', 'right'); ringButton('up', 'right')
+tick(10)
+assert.match(node('#cue-hint').textContent, /已选.*长笛/)
+assert.doesNotMatch(node('#cue-hint').textContent, /小提琴/, 'the next selection starts with just the newly selected player')
+key('Escape')
+key('1')
+commandNow += 100
+gesture('strike', 'right')
+assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true }, 'a new explicit selection takes priority over the cursor')
+tick(10)
+assert.match(node('#cue-hint').textContent, /已选.*小提琴/, 'a point with no audible change keeps the selection available for a cutoff')
 gesture('palm', 'left', { dir: 'up' })
-assert.deepEqual(audio.sectionDynamics.parts, ['violin'], 'raising the left hand after entry controls the same selected section')
+assert.deepEqual(audio.sectionDynamics.parts, ['violin'], 'raising the left hand controls the newly selected section')
 assert.equal(audio.sectionDynamics.direction, 'up')
 gesture('palm', 'left', { dir: 'down' })
 assert.equal(audio.sectionDynamics.direction, 'down')
@@ -773,12 +785,16 @@ assert.equal(audio.sectionCommands.length, afterGrip, 'an overlapping impulse fr
 gesture('fist', 'left')
 assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: false }, 'a repeated stop stays scoped to the selection')
 gesture('beat', 'right', { dir: 'down' })
-commandNow += 1200
+assert.equal(pointDue('right'), false, 'the stop impulse is blocked on both hands')
+commandNow += 300
+assert.equal(pointDue('right'), true, 'a gentle point may re-cue the player soon after a stop')
 gesture('strike', 'right')
 tick(11)
 assert.equal(audio.freeStarts, selectedStarts + 1, 're-entry reuses the performance rather than restarting at bar one')
 assert.equal(audio.freeStops, selectedStops, 'section commands never finish the performance')
 assert.match(node('#status').textContent, /第 8 /)
+assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'a queued re-entry clears its selection')
+key('1')
 commandNow += 1200
 const beforeFreeCircle = audio.sectionCommands.length
 gesture('circle', 'right', { address: 'right-stop', duration: 1.2 })
@@ -796,6 +812,8 @@ audio.ended()
 tick(12)
 assert.ok(world.visual.selected.has('violin'), 'completion retains selection until the user changes it')
 key('f')
+tick(12)
+assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'keyboard start clears the selection after starting a fresh performance')
 commandNow += 1200
 key('Escape')
 key('a')
@@ -832,6 +850,47 @@ for (const hand of ['left', 'right']) {
   assert.doesNotMatch(node('#cue-hint').textContent, /已选/, `${hand} tapping empty stage clears selection without a late click toggling it back`)
 }
 node('#exit').handlers.click()
+await freeButton.handlers.click()
+key('f')
+assert.equal(cutoffDue('right', 0), false, 'a soft fist needs an explicit cutoff target in free mode')
+key('a')
+gesture('strike', 'left')
+tick(12)
+assert.match(node('#cue-hint').textContent, /已选.*小提琴.*长笛/, 'a stray point leaves the already playing ensemble selected')
+const softFist = createFistDetector()
+for (const [index, speed] of [1, 1, 4, 8, 3, 1].entries()) {
+  commandNow += 5
+  const at = index * 0.005
+  const event = softFist.push(at, [speed, 0, 0], time => cutoffDue('right', at - time))
+  if (event) gesture(event.type, 'right', { age: at - event.t, tier: event.tier })
+}
+assert.deepEqual(audio.sectionCommand, { list: PARTS, open: false }, 'a soft fist stops the full selected ensemble')
+assert.equal(audio.freeRun.open.size, 0)
+node('#exit').handlers.click()
+await freeButton.handlers.click()
+key('f')
+cameraTo(220, 350, 'left')
+cameraTo(550, 350, 'right')
+assert.equal(cutoffDue('right', 0), true, 'hovering a playing musician enables a gentle fist without a button selection')
+commandNow += 80
+cameraTo(220, 350, 'right')
+gesture('fist', 'right', { age: 0.08, tier: 'short' })
+assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: false }, 'the delayed fist stops the right-hand hover from the time of the gesture')
+assert.equal(audio.freeRun.open.has('violin'), true, 'another player under either cursor stays playing')
+tick(12)
+assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'a hover cutoff does not add a persistent selection')
+commandNow += 300
+cameraTo(1000, 700, 'right')
+commandNow += 300
+const beforeExpiredHover = audio.sectionCommands.length
+assert.equal(cutoffDue('right', 0), false, 'a hover expires after the hand moves away')
+gesture('fist', 'right')
+assert.equal(audio.sectionCommands.length, beforeExpiredHover, 'an expired hover cannot stop a player under the other hand')
+cameraTo(220, 350, 'right')
+key('4')
+gesture('fist', 'right')
+assert.deepEqual(audio.sectionCommand, { list: ['cello'], open: false }, 'an explicit selection takes priority over hovering another player')
+node('#exit').handlers.click()
 // Start everybody, clear using the ring, select one, then grip with either hand.
 // Check the surviving voices as well as the command list.
 for (const hand of ['left', 'right']) {
@@ -844,6 +903,7 @@ for (const hand of ['left', 'right']) {
   const beforeEditingStop = audio.sectionCommands.length
   const otherHand = hand === 'left' ? 'right' : 'left'
   commandNow += 100
+  assert.equal(cutoffDue(otherHand, 0), false, 'a soft cutoff is disabled during a selection edit')
   gesture('fist', otherHand)
   assert.equal(audio.sectionCommands.length, beforeEditingStop, 'the other hand cannot stop the old all-selected group while deselection is in progress')
   ringButton('up', hand); ringButton('click', hand)
@@ -864,6 +924,7 @@ for (const hand of ['left', 'right']) {
   tap(550, 350)
   assert.match(node('#cue-hint').textContent, /已选.*长笛/)
   assert.doesNotMatch(node('#cue-hint').textContent, /小提琴/)
+  assert.equal(cutoffDue(hand, 0), true, 'a soft fist can target the freshly selected player')
   gesture('fist', hand)
   assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: false })
   const remaining = PARTS.filter(part => part !== 'flute')
@@ -877,6 +938,7 @@ for (const hand of ['left', 'right']) {
 }
 await freeButton.handlers.click()
 const idleStarts = audio.freeStarts
+assert.equal(pointDue('right'), false, 'an idle ring without a target does not enable gentle pointing')
 gesture('strike', 'right')
 gesture('beat', 'right', { dir: 'down' })
 assert.equal(audio.freeStarts, idleStarts, 'idle sensor events without a target cannot restart from bar one')
