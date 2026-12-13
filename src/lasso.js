@@ -64,7 +64,7 @@ export function createCameraLasso() {
   let epoch
   return {
     reset() { points = []; lastFrame = -Infinity },
-    push(point, minDiameter) {
+    push(point, minDiameter, stageWidth = Infinity) {
       if (point.epoch !== epoch) { points = []; lastFrame = -Infinity; epoch = point.epoch }
       if (point.t <= lastFrame) return null
       const gap = point.t - lastFrame
@@ -72,43 +72,49 @@ export function createCameraLasso() {
       const edgeGap = gap > 0.16 && gap <= 0.6 && point.edge && last?.edge === point.edge
       if (gap > 0.28 && !edgeGap) points = []
       lastFrame = point.t
-      while (points.length && point.t - points[0].t > 3.3) points.shift()
+      while (points.length && point.t - points[0].t > 5) points.shift()
       const previous = points.at(-1)
       if (previous && Math.hypot(point.x - previous.x, point.y - previous.y) < 2) return null
-      points.push({ ...point, edgeGap })
+      // Judge the hand's shape before horizontal gain; use its screen path for selection.
+      const end = { ...point, linearX: point.linearX ?? point.x, edgeGap }
+      points.push(end)
 
       // Test recent starting positions near the end. This allows a player to
       // reach the loop's starting point without including that approach in it.
-      for (let i = points.length - 10; i >= 0; i--) {
+      let left = end, right = end, minY = end.y, maxY = end.y
+      for (let i = points.length - 1; i >= 0; i--) {
         const first = points[i]
+        if (first.x < left.x) left = first
+        if (first.x > right.x) right = first
+        minY = Math.min(minY, first.y); maxY = Math.max(maxY, first.y)
         const duration = point.t - first.t
-        if (duration < 0.42 || Math.hypot(point.x - first.x, point.y - first.y) > minDiameter * 1.25) continue
+        if (points.length - i < 10 || duration < 0.42) continue
+        const width = right.linearX - left.linearX, height = maxY - minY
+        if (Math.min(width, height) < minDiameter || width < height * 0.5) continue
+        const dx = end.linearX - first.linearX, dy = end.y - first.y
+        if (right.x - left.x >= stageWidth * 0.55) {
+          // A wide sweep can return a little further away horizontally than vertically.
+          if (height < width * 0.3 || Math.hypot(dx / width, dy / height) > 0.32) continue
+        } else {
+          const closeRadius = Math.min(minDiameter * 1.25, Math.min(width, height) * 0.32)
+          if (duration > 3.3 || height < width * 0.5 || Math.hypot(dx, dy) > closeRadius) continue
+        }
         const trail = points.slice(i)
-        if (isCameraLoop(trail, minDiameter)) return trail
+        if (isCameraLoop(trail, left.linearX, width, minY, height)) return trail
       }
       return null
     },
   }
 }
 
-function isCameraLoop(trail, minDiameter) {
-  const xs = trail.map(point => point.x)
-  const ys = trail.map(point => point.y)
-  const minX = Math.min(...xs), maxX = Math.max(...xs)
-  const minY = Math.min(...ys), maxY = Math.max(...ys)
-  const width = maxX - minX, height = maxY - minY
-  const shortSide = Math.min(width, height)
-  if (shortSide < minDiameter || shortSide < Math.max(width, height) * 0.5) return false
-  const first = trail[0], last = trail.at(-1)
-  if (Math.hypot(first.x - last.x, first.y - last.y) > shortSide * 0.32) return false
-
-  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2
+function isCameraLoop(trail, minX, width, minY, height) {
+  const cx = minX + width / 2, cy = minY + height / 2
   let twiceArea = 0, turn = 0, travel = 0, nearEllipse = 0
   let previous = null
   for (let i = 0; i < trail.length; i++) {
-    const { x, y } = trail[i]
+    const { linearX: x, y } = trail[i]
     const next = trail[(i + 1) % trail.length]
-    twiceArea += (x - cx) * (next.y - cy) - (y - cy) * (next.x - cx)
+    twiceArea += (x - cx) * (next.y - cy) - (y - cy) * (next.linearX - cx)
     const nx = 2 * (x - cx) / width, ny = 2 * (y - cy) / height
     const radius = Math.hypot(nx, ny)
     if (radius >= 0.72 && radius <= 1.29) nearEllipse++

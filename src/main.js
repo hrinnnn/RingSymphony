@@ -507,10 +507,15 @@ function recordAim(hand) {
 function projectFreeAim(seen) {
   const videoWidth = camera.video?.videoWidth
   const videoHeight = camera.video?.videoHeight
-  // Apply one pixel scale to both camera axes so circles keep their shape.
+  // Until the video has dimensions the input is already normalized to the viewport.
   if (!videoWidth || !videoHeight) return { x: (1 - seen.x) * aimSize.width, y: seen.y * aimSize.height }
   const scale = Math.min(aimSize.width / videoWidth, aimSize.height / videoHeight) * (camera.pointerGain ?? 1)
-  return { x: aimSize.width / 2 + (0.5 - seen.x) * videoWidth * scale,
+  const halfWidth = aimSize.width / 2
+  const offset = (0.5 - seen.x) * videoWidth * scale / halfWidth
+  // Keep fine central movements linear, then gradually extend horizontal reach.
+  const outer = Math.max(0, Math.abs(offset) - 0.24)
+  const horizontal = offset + Math.sign(offset) * 1.65 * outer * outer
+  return { x: halfWidth * (1 + horizontal), linearX: halfWidth * (1 + offset),
     y: aimSize.height / 2 + (seen.y - 0.5) * videoHeight * scale }
 }
 
@@ -567,7 +572,7 @@ function detectCameraLasso(hand) {
   const position = trace ? projectFreeAim(trace) : aimPixels(hand)
   const t = trace?.t ?? aim.t
   const diameter = Math.max(28, Math.min(aimSize.width, aimSize.height) * 0.055)
-  const trail = detector.push({ ...position, t, edge: trace?.edge, epoch: trace?.pointerEpoch ?? aim?.pointerEpoch }, diameter)
+  const trail = detector.push({ ...position, t, edge: trace?.edge, epoch: trace?.pointerEpoch ?? aim?.pointerEpoch }, diameter, aimSize.width)
   if (!trail) return
   const parts = lassoParts(trail, world.screenPositions())
   detector.reset()

@@ -33,11 +33,11 @@ const seats = [{ part: 'violin', x: 50, y: 50 }, { part: 'violin', x: 300, y: 50
 assert.deepEqual(lassoParts(loop, seats), ['violin', 'cello'])
 console.log('Lasso: circles sections by their players inside the loop: pass')
 
-function cameraTrail(path, time = i => i * 0.045) {
+function cameraTrail(path, time = i => i * 0.045, stageWidth = 1200) {
   const detector = createCameraLasso()
   for (let i = 0; i <= 36; i++) {
     const [x, y] = path(i / 36 * Math.PI * 2)
-    const recognized = detector.push({ x, y, t: time(i) }, 55)
+    const recognized = detector.push({ x, y, t: time(i) }, 55, stageWidth)
     if (recognized) return recognized
   }
   return null
@@ -61,6 +61,13 @@ assert.equal(cameraTrail(theta => [6 * Math.cos(theta), 8 * Math.sin(theta)]), n
 assert.equal(cameraTrail(theta => [8 * Math.cos(theta), 100 * Math.sin(theta)]), null, 'palm lifts and vertical beat rebounds cannot select')
 assert.equal(cameraTrail(theta => [80 * Math.cos(theta), 90 * Math.sin(theta * 2)]), null, 'a two-lobed conducting pattern cannot select')
 assert.equal(cameraTrail(circlePath, i => i * 0.045 + (i >= 18 ? 0.5 : 0)), null, 'lost camera frames cannot bridge a loop')
+
+const slowSweep = i => i * 4.8 / 36
+const stageOval = theta => [480 * Math.cos(theta), 155 * Math.sin(theta)]
+assert.ok(cameraTrail(stageOval, slowSweep), 'a slow stage-wide 3:1 oval closes')
+assert.equal(cameraTrail(theta => stageOval(theta * 0.75), slowSweep), null, 'an open stage-wide sweep cannot select')
+assert.equal(cameraTrail(theta => [480 * Math.cos(theta), 30 * Math.sin(theta)], slowSweep), null, 'a flat side-to-side sweep cannot select')
+assert.equal(cameraTrail(circlePath, slowSweep), null, 'a small loop keeps its existing recognition window')
 
 // The same rounded motion can be a quick cue or a slow, deliberate selection.
 for (const duration of [0.49, 3.1]) {

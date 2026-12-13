@@ -80,7 +80,7 @@ globalThis.__controller = {
   createMixerHud: () => ({ update() {} }), createCameraLasso, hasLassoArea, lassoParts, pathLength, PART_INFO, PARTS, LOOP_BARS,
   // The camera is optional and the controller must work with it absent, which is what these
   // inert stubs represent: a tracker that never has a verdict is the no-camera path.
-  createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, get video() { return cameraVideo }, get enabled() { return cameraEnabled }, get updatePointerCentering() { return updatePointerCentering } }),
+  createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, get pointerGain() { return 1.4 }, lassoPointer: hand => cameraVideo ? trackedHands[hand] : null, get video() { return cameraVideo }, get enabled() { return cameraEnabled }, get updatePointerCentering() { return updatePointerCentering } }),
   createCameraLog: () => ({ record() {}, entries: () => [], clear() {}, toJSON: () => '{}' }),
   createCameraPanel: () => ({ render() {}, offerIfUnasked() {}, resume: async () => {} }),
   createGestureLog,
@@ -1071,20 +1071,22 @@ cameraEnabled = false
 ringLive.clear()
 console.log('Free selection commands: lasso, point, repeat, left volume, stop, current-bar re-entry and no implicit ensemble start pass')
 
-// Equal distances in camera pixels stay equal on the stage, and absolute positions return.
+// Fine movement at center keeps equal x/y gain. Outer targets need less horizontal travel.
 await freeButton.handlers.click()
 cameraVideo = { videoWidth: 640, videoHeight: 480 }
 cameraTo(600, 400, 'right')
-cameraTo(900, 400, 'right') // 160 camera pixels horizontally
+cameraTo(690, 400, 'right') // 48 camera pixels horizontally
 const cameraRadiusX = Math.abs(parseFloat(rightCursor.style.left) - 600)
 cameraTo(600, 400, 'right')
-cameraTo(600, 400 + 160 / 480 * 800, 'right')
+cameraTo(600, 400 + 48 / 480 * 800, 'right')
 const cameraRadiusY = Math.abs(parseFloat(rightCursor.style.top) - 400)
-assert.ok(Math.abs(cameraRadiusX - cameraRadiusY) < 4, 'camera circles are not stretched by the stage aspect ratio')
+assert.ok(Math.abs(cameraRadiusX - cameraRadiusY) < 4, 'small movements at center keep their original proportions')
 cameraTo(600, 400, 'right')
 assert.ok(Math.abs(parseFloat(rightCursor.style.left) - 600) < 3 && Math.abs(parseFloat(rightCursor.style.top) - 400) < 3, 'returning the camera hand returns its cursor')
-cameraTo(1100, 400, 'right')
-assert.ok(parseFloat(rightCursor.style.left) > 1040, 'the camera cursor can reach the right side instead of staying inside a narrow strip')
+cameraTo(900, 400, 'right')
+assert.ok(parseFloat(rightCursor.style.left) > 1110, 'the right stage edge is reachable three quarters across the camera')
+cameraTo(300, 400, 'right')
+assert.ok(parseFloat(rightCursor.style.left) < 90, 'the same comfortable reach works on the left')
 node('#exit').handlers.click()
 cameraVideo = null
 delete trackedHands.right
@@ -1238,6 +1240,35 @@ assert.doesNotMatch(node('#cue-hint').textContent, /长笛/)
 drawCameraLoop('right', 540, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
 assert.match(node('#cue-hint').textContent, /已选 长笛/)
 assert.doesNotMatch(node('#cue-hint').textContent, /小提琴/)
+// Use real video dimensions and one hand, 15 tracked frames per second.
+// All five seats fit inside a sweep through only the middle half of the camera.
+cameraVideo = { videoWidth: 640, videoHeight: 480 }
+screenPositions = PARTS.map((part, i) => ({ part, x: 150 + 225 * i, y: 400 }))
+for (const hand of ['left', 'right']) {
+  key('Escape')
+  for (let i = 0; i <= 72; i++) {
+    const angle = i / 72 * 2 * Math.PI
+    circleClock += 1 / 15
+    trackedHands[hand] = { x: 0.5 + 0.25 * Math.cos(angle), y: 0.5 + 0.16 * Math.sin(angle), t: circleClock, tracking: 'tracking' }
+    tick(0)
+    if (i === 36) {
+      assert.equal(world.visual.selected.size, 0, 'half an ensemble sweep cannot commit')
+      assert.equal((hand === 'left' ? lasso : rightLasso).attrs.d || '', '', 'a partial camera oval stays invisible')
+    }
+  }
+  assert.deepEqual([...world.visual.selected], PARTS, 'a wide oval selects the whole ensemble on return')
+  delete trackedHands[hand]
+  circleClock += 0.6
+  tick(0)
+}
+screenPositions = [{ part: 'violin', x: 560, y: 400 }, { part: 'flute', x: 640, y: 400 }, { part: 'piano', x: 1050, y: 400 }]
+drawCameraLoop('left', 600, 400, theta => [74 * Math.cos(theta), 52 * Math.sin(theta)])
+assert.deepEqual([...world.visual.selected], ['violin', 'flute'], 'a small circle still replaces the group with just the enclosed pair')
+// A physically round wrist circle at the side still works under the higher cursor gain.
+screenPositions = [{ part: 'piano', x: 1030, y: 400 }]
+drawCameraLoop('right', 865, 400, theta => [48 * Math.cos(theta), 43 * Math.sin(theta)])
+assert.deepEqual([...world.visual.selected], ['piano'], 'an outer player still accepts a small hand circle')
+cameraVideo = null
 node('#exit').handlers.click()
 performance.now = realNow
 
