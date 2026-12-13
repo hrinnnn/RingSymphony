@@ -1513,12 +1513,20 @@ function aimedSection(hand = "left") {
   if (mode === "free" && freeAims[hand]) {
     const point = aimPixels(hand)
     let nearest = null
-    let distance = Math.max(44, Math.min(100, view.clientHeight * 0.12))
-    for (const { part, x, y } of world.screenPositions()) {
-      const gap = Math.hypot(x - point.x, y - point.y)
+    const radius = Math.max(44, Math.min(100, view.clientHeight * 0.12))
+    let distance = radius
+    let lowerTarget = null
+    for (const { part, x, y, feetY } of world.screenPositions()) {
+      const dx = point.x - x, dy = point.y - y
+      const gap = Math.hypot(dx, dy)
       if (gap < distance) { nearest = part; distance = gap }
+      // Extend the side players' hover area down to their feet, tapering at the floor.
+      if (feetY > y && dy > 0) {
+        const height = Math.max(radius, feetY - y + radius * 0.2)
+        if (Math.hypot(dx / radius, dy / height) < 1) lowerTarget = part
+      }
     }
-    return nearest
+    return nearest ?? lowerTarget
   }
   if (mode === "free") return null
   const seen = camera.hand?.("left")

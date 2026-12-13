@@ -601,6 +601,13 @@ const cameraTo = (x, y, hand = 'left') => {
     tick(0)
   }
 }
+for (const part of ['violin', 'piano']) {
+  screenPositions = [{ part, x: 500, y: 300, feetY: 520 }]
+  cameraTo(520, 510)
+  assert.ok(world.visual.hovered.has(part), 'aiming near the feet highlights ' + part)
+  cameraTo(520, 560)
+  assert.ok(!world.visual.hovered.has(part), 'the floor below the player stays clear')
+}
 screenPositions = [{ part: 'violin', x: 420, y: 305 }, { part: 'flute', x: 575, y: 345 },
   { part: 'cello', x: 850, y: 500 }]
 cameraTo(300, 180)

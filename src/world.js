@@ -1347,7 +1347,13 @@ export function createWorld(canvas, laneCanvas) {
     const pool = chamber.visible ? chamberPlayers : players
     return projectedPositions = pool.map((person) => {
       const p = person.position.clone().add(new THREE.Vector3(0, 1.4, 0)).project(camera)
-      return { part: person.userData.part, x: (p.x + 1) / 2 * rect.width, y: (1 - p.y) / 2 * rect.height }
+      const part = person.userData.part
+      const spot = { part, x: (p.x + 1) / 2 * rect.width, y: (1 - p.y) / 2 * rect.height }
+      if (chamber.visible && (part === "violin" || part === "piano")) {
+        const feet = person.position.clone().project(camera)
+        spot.feetY = (1 - feet.y) / 2 * rect.height
+      }
+      return spot
     })
   }
   const poseDurations = { beat: 0.30, beatPreview: 0.20, palm: 0.6, point: 0.9, circle: 0.92, fist: 0.8 }
