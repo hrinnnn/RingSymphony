@@ -504,6 +504,12 @@ function recordAim(hand) {
   if (Math.hypot(next.x - lastPoint.x, next.y - lastPoint.y) >= 2) ringLasso.trail.push(next)
 }
 
+// Each axis stays linear near the calibrated center and gains reach toward its edges.
+function extendAim(offset) {
+  const outer = Math.max(0, Math.abs(offset) - 0.24)
+  return offset + Math.sign(offset) * 1.65 * outer * outer
+}
+
 function projectFreeAim(seen) {
   const videoWidth = camera.video?.videoWidth
   const videoHeight = camera.video?.videoHeight
@@ -511,12 +517,11 @@ function projectFreeAim(seen) {
   if (!videoWidth || !videoHeight) return { x: (1 - seen.x) * aimSize.width, y: seen.y * aimSize.height }
   const scale = Math.min(aimSize.width / videoWidth, aimSize.height / videoHeight) * (camera.pointerGain ?? 1)
   const halfWidth = aimSize.width / 2
-  const offset = (0.5 - seen.x) * videoWidth * scale / halfWidth
-  // Keep fine central movements linear, then gradually extend horizontal reach.
-  const outer = Math.max(0, Math.abs(offset) - 0.24)
-  const horizontal = offset + Math.sign(offset) * 1.65 * outer * outer
-  return { x: halfWidth * (1 + horizontal), linearX: halfWidth * (1 + offset),
-    y: aimSize.height / 2 + (seen.y - 0.5) * videoHeight * scale }
+  const halfHeight = aimSize.height / 2
+  const dx = (0.5 - seen.x) * videoWidth * scale
+  const dy = (seen.y - 0.5) * videoHeight * scale
+  return { x: halfWidth * (1 + extendAim(dx / halfWidth)), y: halfHeight * (1 + extendAim(dy / halfHeight)),
+    linearX: halfWidth + dx, linearY: halfHeight + dy }
 }
 
 function sampleFreeAim() {

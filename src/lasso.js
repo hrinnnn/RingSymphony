@@ -75,23 +75,23 @@ export function createCameraLasso() {
       while (points.length && point.t - points[0].t > 5) points.shift()
       const previous = points.at(-1)
       if (previous && Math.hypot(point.x - previous.x, point.y - previous.y) < 2) return null
-      // Judge the hand's shape before horizontal gain; use its screen path for selection.
-      const end = { ...point, linearX: point.linearX ?? point.x, edgeGap }
+      // Judge the hand's shape before edge gain; use its screen path for selection.
+      const end = { ...point, linearX: point.linearX ?? point.x, linearY: point.linearY ?? point.y, edgeGap }
       points.push(end)
 
       // Test recent starting positions near the end. This allows a player to
       // reach the loop's starting point without including that approach in it.
-      let left = end, right = end, minY = end.y, maxY = end.y
+      let left = end, right = end, minY = end.linearY, maxY = end.linearY
       for (let i = points.length - 1; i >= 0; i--) {
         const first = points[i]
         if (first.x < left.x) left = first
         if (first.x > right.x) right = first
-        minY = Math.min(minY, first.y); maxY = Math.max(maxY, first.y)
+        minY = Math.min(minY, first.linearY); maxY = Math.max(maxY, first.linearY)
         const duration = point.t - first.t
         if (points.length - i < 10 || duration < 0.42) continue
         const width = right.linearX - left.linearX, height = maxY - minY
         if (Math.min(width, height) < minDiameter || width < height * 0.5) continue
-        const dx = end.linearX - first.linearX, dy = end.y - first.y
+        const dx = end.linearX - first.linearX, dy = end.linearY - first.linearY
         if (right.x - left.x >= stageWidth * 0.55) {
           // A wide sweep can return a little further away horizontally than vertically.
           if (height < width * 0.3 || Math.hypot(dx / width, dy / height) > 0.32) continue
@@ -112,9 +112,9 @@ function isCameraLoop(trail, minX, width, minY, height) {
   let twiceArea = 0, turn = 0, travel = 0, nearEllipse = 0
   let previous = null
   for (let i = 0; i < trail.length; i++) {
-    const { linearX: x, y } = trail[i]
+    const { linearX: x, linearY: y } = trail[i]
     const next = trail[(i + 1) % trail.length]
-    twiceArea += (x - cx) * (next.y - cy) - (y - cy) * (next.linearX - cx)
+    twiceArea += (x - cx) * (next.linearY - cy) - (y - cy) * (next.linearX - cx)
     const nx = 2 * (x - cx) / width, ny = 2 * (y - cy) / height
     const radius = Math.hypot(nx, ny)
     if (radius >= 0.72 && radius <= 1.29) nearEllipse++

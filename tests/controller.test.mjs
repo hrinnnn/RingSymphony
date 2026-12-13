@@ -1087,6 +1087,10 @@ cameraTo(900, 400, 'right')
 assert.ok(parseFloat(rightCursor.style.left) > 1110, 'the right stage edge is reachable three quarters across the camera')
 cameraTo(300, 400, 'right')
 assert.ok(parseFloat(rightCursor.style.left) < 90, 'the same comfortable reach works on the left')
+cameraTo(600, 576, 'right')
+assert.ok(parseFloat(rightCursor.style.top) > 730, 'comfortable downward travel reaches the lower stage')
+cameraTo(600, 224, 'right')
+assert.ok(parseFloat(rightCursor.style.top) < 70, 'upward travel has the same reach')
 node('#exit').handlers.click()
 cameraVideo = null
 delete trackedHands.right
@@ -1268,6 +1272,9 @@ assert.deepEqual([...world.visual.selected], ['violin', 'flute'], 'a small circl
 screenPositions = [{ part: 'piano', x: 1030, y: 400 }]
 drawCameraLoop('right', 865, 400, theta => [48 * Math.cos(theta), 43 * Math.sin(theta)])
 assert.deepEqual([...world.visual.selected], ['piano'], 'an outer player still accepts a small hand circle')
+screenPositions = [{ part: 'violin', x: 600, y: 715 }]
+drawCameraLoop('right', 600, 560, theta => [48 * Math.cos(theta), 43 * Math.sin(theta)])
+assert.deepEqual([...world.visual.selected], ['violin'], 'a small low loop selects using its extended screen footprint')
 cameraVideo = null
 node('#exit').handlers.click()
 performance.now = realNow
