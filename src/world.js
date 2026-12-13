@@ -707,6 +707,23 @@ export function createWorld(canvas, laneCanvas) {
     }
     g.globalAlpha = 1
   }, 128, 128)
+  const chamberRingScale = 1.19
+  const handBadgeMaterials = new Map(["L", "R", "L · R"].map(label => {
+    const map = texture((g, w, h) => {
+      g.fillStyle = "#e7d9bd"
+      g.beginPath()
+      g.roundRect(2, 2, w - 4, h - 4, 14)
+      g.fill()
+      g.fillStyle = "#27231f"
+      g.font = "bold 52px Arial, sans-serif"
+      g.textAlign = "center"
+      g.textBaseline = "middle"
+      g.fillText(label, w / 2, h / 2 + 2)
+    }, label.length === 1 ? 88 : 168, 80)
+    const material = new THREE.SpriteMaterial({ map, sizeAttenuation: false, depthTest: false, depthWrite: false, fog: false, toneMapped: false })
+    material.name = label
+    return [label, material]
+  }))
   const halos = [...players, ...chamberPlayers].map((person) => {
     const isChamber = person.parent === chamber
     const color = (isChamber ? chamberFloorColor : SECTION_COLOR)[person.userData.part]
@@ -723,6 +740,12 @@ export function createWorld(canvas, laneCanvas) {
     selectionGlow.visible = false
     disc.userData = { halo: true, part: null, of: person.userData.part, chamber: person.parent === chamber, ring, selectionGlow }
     if (isChamber) {
+      const badge = new THREE.Sprite(handBadgeMaterials.get("L"))
+      badge.position.set(0, -0.54, 0.003) // Front rim of the floor ring in its local plane.
+      badge.renderOrder = 4
+      badge.visible = false
+      disc.add(badge)
+      disc.userData.handBadge = badge
       const arcs = new THREE.Group()
       disc.add(arcs)
       const segment = new THREE.RingGeometry(0.61, 0.64, 12, 1, 0, Math.PI / 3)
@@ -1112,6 +1135,19 @@ export function createWorld(canvas, laneCanvas) {
     halos.forEach((disc) => {
       const part = disc.userData.of
       const selected = sections.selected.has(part)
+      const badge = disc.userData.handBadge
+      if (badge) {
+        const leftOwns = sections.handSelections?.left.has(part)
+        const rightOwns = sections.handSelections?.right.has(part)
+        badge.visible = selected && Boolean(leftOwns || rightOwns)
+        if (badge.visible) {
+          const label = leftOwns && rightOwns ? "L · R" : leftOwns ? "L" : "R"
+          badge.material = handBadgeMaterials.get(label)
+          const height = 18 * unitsPerPixel / chamberRingScale
+          const { width: w, height: h } = badge.material.map.image
+          badge.scale.set(height * w / h, height, 1)
+        }
+      }
       if (disc.userData.chamber && sections.hovered) {
         disc.material.opacity = playing.has(part) ? 0.42 : 0
         const ring = disc.userData.ring.material
@@ -1119,7 +1155,7 @@ export function createWorld(canvas, laneCanvas) {
         ring.opacity = selected ? 0.85 : 0
         disc.userData.hoverArcs.visible = sections.hovered.has(part)
         disc.userData.selectionGlow.visible = false
-        disc.scale.setScalar(1.19)
+        disc.scale.setScalar(chamberRingScale)
         return
       }
       const pending = sections.pending.has(part)

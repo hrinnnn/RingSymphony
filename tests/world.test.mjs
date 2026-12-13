@@ -77,6 +77,17 @@ for (const sounding of [false, true]) {
     }
   }
 }
+const handBadge = chamberCello.userData.handBadge
+for (const [owners, label] of [[['left'], 'L'], [['right'], 'R'], [['left', 'right'], 'L · R'], [[], null]]) {
+  const handSelections = Object.fromEntries(['left', 'right'].map(hand => [hand, new Set(owners.includes(hand) ? ['cello'] : [])]))
+  const selected = new Set(['cello'])
+  world.update(0, new Set(['cello']), { selected, handSelections, hovered: new Set(['violin']), pending: new Map() })
+  assert.equal(handBadge.visible, Boolean(label), 'only hand-owned selections have a badge')
+  if (label) assert.equal(handBadge.material.name, label)
+  assert.equal(chamberCello.userData.hoverArcs.visible, false, 'the owner badge persists after the cursor moves elsewhere')
+}
+world.update(0, new Set(), { selected: new Set(), hovered: new Set(['cello']), pending: new Map() })
+assert.ok(!handBadge.visible && chamberCello.userData.hoverArcs.visible, 'hovering alone only shows the arcs')
 for (const [w, h] of [[1440, 900], [390, 844]]) {
   width = w; height = h; world.resize()
   world.update(0.3, new Set(['violin', 'flute', 'horn', 'cello', 'piano']))

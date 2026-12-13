@@ -747,9 +747,9 @@ tick(0)
 assert.match(node('#cue-hint').textContent, /已选.*小提琴/)
 assert.doesNotMatch(node('#cue-hint').textContent, /长笛/)
 now += 1000
-gesture('strike', 'right')
-assert.deepEqual([...audio.freeRun.open], ['violin'], 'unbuttoned right strike starts only the selection')
-assert.deepEqual(poses.at(-1), ['right', 'point', 'violin'])
+gesture('strike', 'left')
+assert.deepEqual([...audio.freeRun.open], ['violin'], 'unbuttoned left strike starts its own selection')
+assert.deepEqual(poses.at(-1), ['left', 'point', 'violin'])
 now += 1000
 cameraTo(550, 350, 'right')
 gesture('strike', 'right')
@@ -834,13 +834,14 @@ await freeButton.handlers.click()
 cameraEnabled = true
 ringLive.add('left'); ringLive.add('right')
 screenPositions = [{ part: 'violin', x: 220, y: 350 }, { part: 'flute', x: 550, y: 350 }]
-cameraTo(100, 250)
-ringButton('down', 'left')
-for (const [x, y] of [[350, 250], [350, 450], [100, 450], [100, 250]]) cameraTo(x, y)
-ringButton('up', 'left')
+cameraTo(100, 250, 'right')
+ringButton('down', 'right')
+for (const [x, y] of [[350, 250], [350, 450], [100, 450], [100, 250]]) cameraTo(x, y, 'right')
+ringButton('up', 'right')
 commandNow += 100
 const selectedStarts = audio.freeStarts
-assert.equal(pointDue('right'), true, 'a pending entrance enables gentle pointing after lasso release')
+assert.equal(pointDue('left'), false, 'an empty hand cannot point at the other hand’s selection')
+assert.equal(pointDue('right'), true, 'a pending entrance enables gentle pointing for its owner')
 gesture('beat', 'right', { dir: 'down' })
 assert.equal(audio.freeStarts, selectedStarts + 1, 'the first beat starts the lasso selection')
 assert.deepEqual([...audio.freeRun.open], ['violin'])
@@ -1239,11 +1240,68 @@ assert.doesNotMatch(node('#cue-hint').textContent, /已选/, 'a loop outside the
 drawCameraLoop('right', 540, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
 assert.match(node('#cue-hint').textContent, /已选 长笛/, 'the right camera cursor can select without a button')
 drawCameraLoop('left', 240, 360, theta => [72 * Math.cos(-theta), 54 * Math.sin(-theta)])
-assert.match(node('#cue-hint').textContent, /已选 小提琴/, 'the new loop replaces the previous selection')
-assert.doesNotMatch(node('#cue-hint').textContent, /长笛/)
+assert.deepEqual(world.visual.selected, new Set(['violin', 'flute']), 'the two camera circles persist independently')
+drawCameraLoop('right', 240, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
+assert.deepEqual(world.visual.selected, new Set(['violin']), 'overlapping hand groups highlight a player once')
+assert.ok(world.visual.handSelections.left.has('violin') && world.visual.handSelections.right.has('violin'),
+  'the stage receives both owners for the shared ring badge')
 drawCameraLoop('right', 540, 360, theta => [72 * Math.cos(theta), 54 * Math.sin(theta)])
-assert.match(node('#cue-hint').textContent, /已选 长笛/)
-assert.doesNotMatch(node('#cue-hint').textContent, /小提琴/)
+assert.deepEqual(world.visual.selected, new Set(['violin', 'flute']), 'redrawing one hand preserves the other hand’s claim')
+gesture('strike', 'left')
+circleClock += 0.1; tick(0)
+assert.deepEqual([...audio.freeRun.open], ['violin'])
+assert.deepEqual(world.visual.selected, new Set(['flute']), 'starting the left group keeps the right selection')
+gesture('strike', 'right')
+tick(0)
+assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: true })
+assert.equal(world.visual.selected.size, 0)
+node('#exit').handlers.click()
+await freeButton.handlers.click()
+const roundArc = theta => [72 * Math.cos(theta), 54 * Math.sin(theta)]
+drawCameraLoop('left', 240, 360, roundArc)
+drawCameraLoop('right', 540, 360, roundArc)
+const beforeOpening = audio.freeStarts
+gesture('strike', 'right')
+circleClock += 0.035
+gesture('strike', 'left')
+tick(0)
+assert.equal(audio.freeStarts, beforeOpening + 1, 'two opening points start a single performance')
+assert.deepEqual(audio.freeRun.open, new Set(['violin', 'flute']), 'both pointed groups share the first downbeat')
+assert.equal(world.visual.selected.size, 0)
+
+drawCameraLoop('right', 540, 360, roundArc)
+trackedHands.left = { x: 0.8, y: 0.45, t: circleClock, tracking: 'tracking' }
+tick(0)
+gesture('fist', 'left')
+tick(0)
+assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: false }, 'the empty hand can stop its hover while the other hand has a selection')
+assert.deepEqual(world.visual.selected, new Set(['flute']))
+circleClock += 0.3
+gesture('strike', 'left')
+assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true }, 'the empty hand can restart its hover')
+const ensembleDynamicsBefore = audio.dynamics
+gesture('palm', 'left', { dir: 'up' })
+tick(0)
+assert.ok(audio.dynamics > ensembleDynamicsBefore, 'an empty hand raises ensemble volume')
+assert.deepEqual(world.visual.selected, new Set(['flute']), 'an ensemble volume change keeps the other hand ready')
+drawCameraLoop('left', 240, 360, roundArc)
+gesture('palm', 'right', { dir: 'up' })
+tick(0)
+assert.deepEqual(audio.sectionDynamics.parts, ['flute'])
+assert.deepEqual(world.visual.selected, new Set(['violin']), 'volume consumes only the acting hand’s group')
+drawCameraLoop('right', 540, 360, roundArc)
+gesture('fist', 'right')
+tick(0)
+assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: false })
+assert.deepEqual(world.visual.selected, new Set(['violin']), 'stopping the right group leaves the left group selected')
+
+node('#exit').handlers.click()
+await freeButton.handlers.click()
+drawCameraLoop('left', 240, 360, roundArc)
+gesture('beat', 'right', { dir: 'down' })
+tick(0)
+assert.deepEqual([...audio.freeRun.open], PARTS, 'an empty-hand first beat retains its ensemble start')
+assert.deepEqual(world.visual.selected, new Set(['violin']), 'the ensemble start preserves the other hand’s selection')
 // Use real video dimensions and one hand, 15 tracked frames per second.
 // All five seats fit inside a sweep through only the middle half of the camera.
 cameraVideo = { videoWidth: 640, videoHeight: 480 }
@@ -1265,16 +1323,17 @@ for (const hand of ['left', 'right']) {
   circleClock += 0.6
   tick(0)
 }
+key('Escape')
 screenPositions = [{ part: 'violin', x: 560, y: 400 }, { part: 'flute', x: 640, y: 400 }, { part: 'piano', x: 1050, y: 400 }]
 drawCameraLoop('left', 600, 400, theta => [74 * Math.cos(theta), 52 * Math.sin(theta)])
 assert.deepEqual([...world.visual.selected], ['violin', 'flute'], 'a small circle still replaces the group with just the enclosed pair')
 // A physically round wrist circle at the side still works under the higher cursor gain.
 screenPositions = [{ part: 'piano', x: 1030, y: 400 }]
 drawCameraLoop('right', 865, 400, theta => [48 * Math.cos(theta), 43 * Math.sin(theta)])
-assert.deepEqual([...world.visual.selected], ['piano'], 'an outer player still accepts a small hand circle')
+assert.deepEqual(world.visual.selected, new Set(['violin', 'flute', 'piano']), 'the other hand can add the outer player with a small circle')
 screenPositions = [{ part: 'violin', x: 600, y: 715 }]
 drawCameraLoop('right', 600, 560, theta => [48 * Math.cos(theta), 43 * Math.sin(theta)])
-assert.deepEqual([...world.visual.selected], ['violin'], 'a small low loop selects using its extended screen footprint')
+assert.deepEqual(world.visual.selected, new Set(['violin', 'flute']), 'a small low loop replaces only the right-hand group')
 cameraVideo = null
 node('#exit').handlers.click()
 performance.now = realNow
