@@ -8,12 +8,31 @@ export function inside(point, polygon) {
   return hit
 }
 
-// A section counts as circled when any of its players' heads falls inside the loop.
+// Clip a stroke segment to the horizontal and vertical spans of the instrument.
+function touchesInstrument(a, b, box) {
+  let enter = 0, leave = 1
+  for (const [start, end, low, high] of [[a.x, b.x, box.left, box.right], [a.y, b.y, box.top, box.bottom]]) {
+    if (start === end) {
+      if (start < low || start > high) return false
+      continue
+    }
+    const first = (low - start) / (end - start), last = (high - start) / (end - start)
+    enter = Math.max(enter, Math.min(first, last))
+    leave = Math.min(leave, Math.max(first, last))
+    if (enter > leave) return false
+  }
+  return true
+}
+
 export function lassoParts(polygon, positions) {
   if (polygon.length < 3) return []
   const parts = []
-  for (const { part, x, y } of positions) {
-    if (!parts.includes(part) && inside({ x, y }, polygon)) parts.push(part)
+  for (const { part, x, y, instrumentBox } of positions) {
+    if (parts.includes(part)) continue
+    if (inside({ x, y }, polygon) || (instrumentBox && (
+      inside({ x: instrumentBox.left, y: instrumentBox.top }, polygon) ||
+      polygon.some((p, i) => touchesInstrument(p, polygon[(i + 1) % polygon.length], instrumentBox))
+    ))) parts.push(part)
   }
   return parts
 }

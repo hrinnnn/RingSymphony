@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { buildChart, STUDIES } from '../src/chart.js'
 import { eventsFor } from '../src/score.js'
+import { lassoParts } from '../src/lasso.js'
 import { PERFECT, GOOD } from '../src/judge.js'
 import { laneLayout, beatFlight, beatLanding, stageHalfFovTangent } from '../src/lane.js'
 const noop = () => {}
@@ -88,6 +89,17 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   const chamber = scene.children.find(object => object.visible && object.children.some(child => child.userData.part === 'piano'))
   const performers = chamber.children.filter(child => child.userData.part)
   const piano = performers.find(player => player.userData.part === 'piano')
+  const pianoSpot = points.find(point => point.part === 'piano')
+  const box = pianoSpot.instrumentBox
+  const lowerLip = box.bottom - (box.bottom - box.top) * 0.12
+  const outerEdge = box.left + (box.right - box.left) * 0.12
+  assert.ok(outerEdge < pianoSpot.x, 'the case extends inward from the pianist')
+  const ensembleLoop = [{ x: 0, y: 0 }, { x: outerEdge, y: 0 }, { x: outerEdge, y: h }, { x: 0, y: h }]
+  assert.deepEqual(lassoParts(ensembleLoop, points), points.map(p => p.part), 'a group lasso can stop at the case and still select all five')
+  const band = (top, bottom) => [{ x: box.left - 10, y: top }, { x: outerEdge, y: top },
+    { x: outerEdge, y: bottom }, { x: box.left - 10, y: bottom }]
+  assert.deepEqual(lassoParts(band(lowerLip, box.bottom + 1), points), ['piano'], 'circling the lower edge of the case includes piano')
+  assert.deepEqual(lassoParts(band(box.bottom + 2, box.bottom + 5), points), [], 'circling the floor below the case misses')
   const pianoBounds = new Three.Box3().setFromObject(piano, true)
   for (const player of performers.filter(item => item !== piano)) {
     const bounds = new Three.Box3().setFromObject(player, true)

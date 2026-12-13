@@ -608,6 +608,10 @@ for (const part of ['violin', 'piano']) {
   cameraTo(520, 560)
   assert.ok(!world.visual.hovered.has(part), 'the floor below the player stays clear')
 }
+screenPositions = [{ part: 'piano', x: 900, y: 300, feetY: 500,
+  instrumentBox: { left: 760, right: 980, top: 385, bottom: 460 } }]
+cameraTo(770, 450)
+assert.ok(world.visual.hovered.has('piano'), 'hovering the inward edge of the grand piano targets the pianist')
 screenPositions = [{ part: 'violin', x: 420, y: 305 }, { part: 'flute', x: 575, y: 345 },
   { part: 'cello', x: 850, y: 500 }]
 cameraTo(300, 180)

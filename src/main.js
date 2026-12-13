@@ -1516,7 +1516,7 @@ function aimedSection(hand = "left") {
     const radius = Math.max(44, Math.min(100, view.clientHeight * 0.12))
     let distance = radius
     let lowerTarget = null
-    for (const { part, x, y, feetY } of world.screenPositions()) {
+    for (const { part, x, y, feetY, instrumentBox } of world.screenPositions()) {
       const dx = point.x - x, dy = point.y - y
       const gap = Math.hypot(dx, dy)
       if (gap < distance) { nearest = part; distance = gap }
@@ -1525,6 +1525,8 @@ function aimedSection(hand = "left") {
         const height = Math.max(radius, feetY - y + radius * 0.2)
         if (Math.hypot(dx / radius, dy / height) < 1) lowerTarget = part
       }
+      if (instrumentBox && point.x >= instrumentBox.left && point.x <= instrumentBox.right &&
+          point.y >= instrumentBox.top && point.y <= instrumentBox.bottom) lowerTarget = part
     }
     return nearest ?? lowerTarget
   }

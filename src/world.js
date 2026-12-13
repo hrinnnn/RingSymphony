@@ -315,7 +315,7 @@ function grandPiano(parent) {
     if (![2, 6].includes(i % 7)) box(keys, [0.023, 0.03, 0.1], shoe, key.position.x + 0.02, 0.874, 0.5)
   }
   keys.children.forEach(key => { key.userData.restY = key.position.y })
-  return keys
+  return { keys, shell }
 }
 function musician(part, x, z, index) {
   const group = new THREE.Group(); group.position.set(x, 0, z)
@@ -363,7 +363,9 @@ function musician(part, x, z, index) {
     moving = rig.right.hand
   } else {
     const piano = new THREE.Group(); piano.position.set(0, 0, 0.22); body.add(piano)
-    keys = grandPiano(piano)
+    const instrument = grandPiano(piano)
+    keys = instrument.keys
+    rig.pianoCase = instrument.shell
     rig.left = createLimb(body, ink, skin, 0.044)
     rig.right = createLimb(body, ink, skin, 0.044)
     applyLimb(rig.left, HOLDS.piano.left.s, HOLDS.piano.left.e, HOLDS.piano.left.w)
@@ -1352,6 +1354,20 @@ export function createWorld(canvas, laneCanvas) {
       if (chamber.visible && (part === "violin" || part === "piano")) {
         const feet = person.position.clone().project(camera)
         spot.feetY = (1 - feet.y) / 2 * rect.height
+      }
+      if (chamber.visible && part === "piano") {
+        // Fit the target to the solid case, excluding the raised lid and the floor under the legs.
+        const shell = person.userData.rig.pianoCase
+        shell.updateWorldMatrix(true, false)
+        const vertices = shell.geometry.attributes.position
+        const bounds = new THREE.Box2()
+        const pixel = new THREE.Vector2()
+        for (let i = 0; i < vertices.count; i++) {
+          p.fromBufferAttribute(vertices, i).applyMatrix4(shell.matrixWorld).project(camera)
+          bounds.expandByPoint(pixel.set((p.x + 1) * rect.width / 2, (1 - p.y) * rect.height / 2))
+        }
+        bounds.expandByScalar((bounds.max.y - bounds.min.y) * 0.05)
+        spot.instrumentBox = { left: bounds.min.x, right: bounds.max.x, top: bounds.min.y, bottom: bounds.max.y }
       }
       return spot
     })
