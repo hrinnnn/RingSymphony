@@ -29,6 +29,7 @@ const ringLive = new Set()
 const trackedHands = {}
 let cameraEnabled = false
 let cameraVideo = null
+let compareCursor = false
 let updatePointerCentering
 const ringErrors = []
 const poses = []
@@ -82,7 +83,7 @@ globalThis.__controller = {
   // inert stubs represent: a tracker that never has a verdict is the no-camera path.
   createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, get pointerGain() { return 1.4 }, lassoPointer: hand => cameraVideo ? trackedHands[hand] : null, get video() { return cameraVideo }, get enabled() { return cameraEnabled }, get updatePointerCentering() { return updatePointerCentering } }),
   createCameraLog: () => ({ record() {}, entries: () => [], clear() {}, toJSON: () => '{}' }),
-  createCameraPanel: () => ({ render() {}, offerIfUnasked() {}, resume: async () => {} }),
+  createCameraPanel: () => ({ render() {}, offerIfUnasked() {}, resume: async () => {}, get compareCursor() { return compareCursor } }),
   createGestureLog,
 }
 const names = Object.keys(globalThis.__controller).join(',')
@@ -1072,27 +1073,72 @@ cameraEnabled = false
 ringLive.clear()
 console.log('Free selection commands: lasso, point, repeat, left volume, stop, current-bar re-entry and no implicit ensemble start pass')
 
-// Fine movement at center keeps equal x/y gain. Outer targets need less horizontal travel.
+// Equal camera-pixel movements cover equal stage distances on both axes.
 await freeButton.handlers.click()
 cameraVideo = { videoWidth: 640, videoHeight: 480 }
-cameraTo(600, 400, 'right')
-cameraTo(690, 400, 'right') // 48 camera pixels horizontally
-const cameraRadiusX = Math.abs(parseFloat(rightCursor.style.left) - 600)
-cameraTo(600, 400, 'right')
-cameraTo(600, 400 + 48 / 480 * 800, 'right')
-const cameraRadiusY = Math.abs(parseFloat(rightCursor.style.top) - 400)
-assert.ok(Math.abs(cameraRadiusX - cameraRadiusY) < 4, 'small movements at center keep their original proportions')
+for (const x of [360, 600, 840]) {
+  cameraTo(x, 400, 'right')
+  const start = parseFloat(rightCursor.style.left)
+  cameraTo(x + 30, 400, 'right') // 16 camera pixels at each position
+  const travel = parseFloat(rightCursor.style.left) - start
+  assert.ok(Math.abs(travel - 48.5) < 3, 'the same hand movement travels about 49 stage pixels at x=' + x)
+}
 cameraTo(600, 400, 'right')
 assert.ok(Math.abs(parseFloat(rightCursor.style.left) - 600) < 3 && Math.abs(parseFloat(rightCursor.style.top) - 400) < 3, 'returning the camera hand returns its cursor')
 cameraTo(900, 400, 'right')
-assert.ok(parseFloat(rightCursor.style.left) > 1110, 'the right stage edge is reachable three quarters across the camera')
-cameraTo(300, 400, 'right')
-assert.ok(parseFloat(rightCursor.style.left) < 90, 'the same comfortable reach works on the left')
-cameraTo(600, 576, 'right')
-assert.ok(parseFloat(rightCursor.style.top) > 730, 'comfortable downward travel reaches the lower stage')
-cameraTo(600, 224, 'right')
-assert.ok(parseFloat(rightCursor.style.top) < 70, 'upward travel has the same reach')
+const pianoSideX = parseFloat(rightCursor.style.left)
+assert.ok(pianoSideX > 1080 && pianoSideX < 1100, 'the same three-quarter sweep still reaches the pianist')
+cameraTo(975, 400, 'right')
+assert.ok(parseFloat(rightCursor.style.left) > 1195, 'the full right edge is still reachable inside the camera frame')
+cameraTo(225, 400, 'right')
+assert.ok(parseFloat(rightCursor.style.left) < 5, 'the full left edge is reachable with the same hand travel')
+for (const y of [260, 400, 540]) {
+  delete trackedHands.right
+  tick(0)
+  cameraTo(600, y, 'right')
+  const start = parseFloat(rightCursor.style.top)
+  cameraTo(600, y + 16 * 800 / 480, 'right')
+  const travel = parseFloat(rightCursor.style.top) - start
+  assert.ok(Math.abs(travel - 48.5) < 3, 'the same 16 camera pixels travel about 49 stage pixels at y=' + y)
+}
+cameraTo(600, 624, 'right')
+assert.ok(parseFloat(rightCursor.style.top) > 795, 'the bottom edge is reachable inside the camera frame')
+cameraTo(600, 176, 'right')
+assert.ok(parseFloat(rightCursor.style.top) < 5, 'the top edge is reachable with the same hand travel')
+const palm = node('#palm-right')
+assert.equal(palm.hidden, true)
+cameraTo(600, 400, 'right')
+compareCursor = true
+trackedHands.right = { x: 0.5, y: 0.425, t: ++cameraFrame, tracking: 'tracking' }
+tick(0)
+assert.equal(palm.hidden, false)
+assert.equal(parseFloat(palm.style.left), 600)
+assert.ok(Math.abs(parseFloat(palm.style.top) - 290.8) < 0.01, 'the cross shows the mapped palm measurement on this frame')
+assert.ok(parseFloat(rightCursor.style.top) > parseFloat(palm.style.top) + 15, 'the regular cursor still applies its smoothing on that same frame')
+// Apply identical lateral jitter twice. A vertical stroke must not amplify it.
+function sidewaysTravelDuringStroke(verticalStep) {
+  delete trackedHands.right
+  tick(0)
+  const positions = []
+  for (let i = 0; i < 24; i++) {
+    const side = i === 0 ? 0 : i % 2 ? 2 : -2
+    const row = i < 12 ? i : 24 - i
+    trackedHands.right = { x: 0.5 + side / 640, y: 0.4 + row * verticalStep / 480, t: ++cameraFrame, tracking: 'tracking' }
+    tick(0)
+    positions.push(parseFloat(rightCursor.style.left))
+  }
+  return positions
+}
+assert.deepEqual(sidewaysTravelDuringStroke(8), sidewaysTravelDuringStroke(0), 'vertical motion does not change the sideways filter')
+trackedHands.right.tracking = 'holding'
+tick(0)
+assert.equal(palm.hidden, true, 'a held position is not a new palm measurement')
+trackedHands.right.tracking = 'tracking'
+tick(0)
+assert.equal(palm.hidden, false)
 node('#exit').handlers.click()
+assert.equal(palm.hidden, true, 'leaving free mode clears the marker')
+compareCursor = false
 cameraVideo = null
 delete trackedHands.right
 await freeButton.handlers.click()

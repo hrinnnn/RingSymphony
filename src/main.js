@@ -38,6 +38,7 @@ const exitEl = document.querySelector("#exit")
 const lassoPath = document.querySelector("#lasso path")
 const FREE_HANDS = ["left", "right"]
 const handCursors = { left: document.querySelector("#hand-cursor"), right: document.querySelector("#hand-cursor-right") }
+const palmMarkers = { left: document.querySelector("#palm-left"), right: document.querySelector("#palm-right") }
 const lassoPaths = { left: lassoPath, right: document.querySelector("#lasso .right-hand") }
 const sessionTitle = document.querySelector("#session-title")
 const sessionSub = document.querySelector("#session-sub")
@@ -168,6 +169,7 @@ function setMode(next) {
       freeAims[hand] = releasedLassos[hand] = null
       freeHovers[hand].length = 0
       handCursors[hand].hidden = true
+      palmMarkers[hand].hidden = true
     }
   }
   mode = next
@@ -529,11 +531,8 @@ function recordAim(hand) {
   if (Math.hypot(next.x - lastPoint.x, next.y - lastPoint.y) >= 2) ringLasso.trail.push(next)
 }
 
-// Each axis stays linear near the calibrated center and gains reach toward its edges.
-function extendAim(offset) {
-  const outer = Math.max(0, Math.abs(offset) - 0.24)
-  return offset + Math.sign(offset) * 1.65 * outer * outer
-}
+// Use the same reach per camera pixel in every direction.
+const FREE_AIM_SCALE = 1.3
 
 function projectFreeAim(seen) {
   const videoWidth = camera.video?.videoWidth
@@ -545,14 +544,26 @@ function projectFreeAim(seen) {
   const halfHeight = aimSize.height / 2
   const dx = (0.5 - seen.x) * videoWidth * scale
   const dy = (seen.y - 0.5) * videoHeight * scale
-  return { x: halfWidth * (1 + extendAim(dx / halfWidth)), y: halfHeight * (1 + extendAim(dy / halfHeight)),
+  return { x: halfWidth + dx * FREE_AIM_SCALE, y: halfHeight + dy * FREE_AIM_SCALE,
     linearX: halfWidth + dx, linearY: halfHeight + dy }
+}
+
+function smoothAimAxis(previous, target, size) {
+  if (previous === undefined) return target
+  const delta = target - previous
+  const distance = Math.abs(delta) * size
+  if (distance < 2) return previous
+  return previous + delta * (distance < 12 ? 0.35 : 0.75)
 }
 
 function sampleFreeAim() {
   for (const hand of FREE_HANDS) {
     const lasso = ringLassos[hand]
-    if (lasso?.cancelled) continue
+    const palm = palmMarkers[hand]
+    if (lasso?.cancelled) {
+      palm.hidden = true
+      continue
+    }
     const seen = camera.pointer ? camera.pointer(hand) : camera.hand?.(hand)
     if (Number.isFinite(seen?.x) && Number.isFinite(seen?.y)) {
       if (seen.tracking === "lost") cancelRingTracking(hand)
@@ -562,16 +573,22 @@ function sampleFreeAim() {
       const cameraFrame = `${seen.t ?? `${seen.x},${seen.y}`}:${seen.pointerEpoch ?? 0}`
       if (freeAims[hand]?.cameraFrame !== cameraFrame) {
         const previous = freeAims[hand]?.source === "camera" && freeAims[hand].pointerEpoch === seen.pointerEpoch ? freeAims[hand] : null
-        const distance = previous ? Math.hypot((x - previous.x) * aimSize.width, (y - previous.y) * aimSize.height) : Infinity
-        // Suppress subpixel landmark noise while responding faster to deliberate movement.
-        const alpha = distance < 2 ? 0 : distance < 12 ? 0.35 : 0.75
-        freeAims[hand] = { x: previous ? previous.x + (x - previous.x) * alpha : x,
-          y: previous ? previous.y + (y - previous.y) * alpha : y, source: "camera", cameraFrame, pointerEpoch: seen.pointerEpoch }
+        freeAims[hand] = {
+          x: smoothAimAxis(previous?.x, x, aimSize.width),
+          y: smoothAimAxis(previous?.y, y, aimSize.height),
+          source: "camera", cameraFrame, pointerEpoch: seen.pointerEpoch,
+        }
       }
       freeAims[hand].fresh = !seen.tracking || seen.tracking === "tracking"
+      palm.hidden = !cameraPanel.compareCursor || !freeAims[hand].fresh
+      if (!palm.hidden) {
+        palm.style.left = `${x * aimSize.width}px`
+        palm.style.top = `${y * aimSize.height}px`
+      }
       freeAims[hand].t = seen.t
       freeAims[hand].stale = seen.tracking === "lost"
     } else {
+      palm.hidden = true
       if (lasso) cancelRingTracking(hand)
       freeAims[hand] = null
     }

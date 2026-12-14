@@ -54,6 +54,10 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
       </div>
       <label class="setting-row"><span>光标移动倍率</span><b class="camera-pointer-value"></b></label>
       <input class="camera-pointer-gain" type="range" min="1" max="2.4" step="0.1" aria-label="光标移动倍率">
+      <div class="camera-compare" hidden>
+        <label><input type="checkbox" class="camera-compare-toggle" aria-describedby="camera-compare-hint"> 对比掌心与光标</label>
+        <p id="camera-compare-hint">金色十字是摄像头测得的掌心位置，青色圆圈是游戏光标。关闭面板后，用一只手上下挥动一次。</p>
+      </div>
       <p class="camera-mismatch" hidden>画面中双手的位置交叉了。请把双手放回各自一侧，再查看左右手标签。</p>
       <details class="camera-debug">
         <summary>摄像头判断统计</summary>
@@ -77,6 +81,8 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
   const logNote = host.querySelector(".camera-log-note")
   const pointerGain = host.querySelector(".camera-pointer-gain")
   const pointerValue = host.querySelector(".camera-pointer-value")
+  const comparison = host.querySelector(".camera-compare")
+  const comparisonToggle = host.querySelector(".camera-compare-toggle")
   pointerGain.addEventListener("input", () => {
     tracker.setPointerGain?.(Number(pointerGain.value))
     pointerValue.textContent = `${(tracker.pointerGain ?? 1.4).toFixed(1)}×`
@@ -249,10 +255,12 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
   setOpen(false)
   return {
     render,
+    get compareCursor() { return freeMode && comparisonToggle.checked },
     close: () => setOpen(false),
     setFreeMode(value) {
       if (freeMode === value) return
       freeMode = value
+      comparison.hidden = !freeMode
       renderFreePreview(tracker.status())
     },
     // Shown once, on the home screen, because a camera that is "recommended" but only reachable
