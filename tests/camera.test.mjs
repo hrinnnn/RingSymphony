@@ -460,6 +460,65 @@ console.log('tracker helper tests passed')
 
 console.log('tracker notification tests passed')
 
+// Exercise the same landmark-to-cursor path used by both camera backends.
+{
+  let t = 0
+  const tracker = createCameraTracker({ now: () => t })
+  const observe = (...palms) => {
+    t += 0.06
+    tracker.__observe({
+      handedness: palms.map(([label, , , score = 0.94]) => [{ categoryName: label, score }]),
+      landmarks: palms.map(([, x, y]) => Array.from({ length: 21 }, () => ({ x, y, z: 0 }))),
+    }, t)
+  }
+  const check = (role, x) => {
+    assert.equal(tracker.hand(role)?.x, x, role + ' keeps the correct palm')
+    assert.equal(tracker.status().boxes.find(box => box.role === role)?.x0, x, 'the preview agrees with the live hand')
+    assert.equal(tracker.lassoPointer(role)?.x, x, 'the lasso follows the same hand')
+    assert.equal(tracker.pointer(role)?.x, x, 'the stage cursor follows the same hand')
+  }
+  observe(['Right', .67, .44, .78])
+  check('left', .67)
+  assert.equal(tracker.status().boxes[0].confidence, null, 'a corrected label does not inherit the opposite label’s percentage')
+  observe(['Right', .26, .5], ['Left', .68, .46])
+  for (const label of ['Right', 'Left']) {
+    observe([label, .69, .46], [label, .25, .5])
+    check('left', .69)
+    check('right', .25)
+    assert.equal(tracker.framesFor('left', t).at(-1).w[0], .69)
+  }
+  observe(['Left', .25, .51])
+  check('right', .25)
+  assert.equal(tracker.hand('left'), null, 'a missing hand is not invented')
+  observe(['Left', .68, .48], ['Right', .28, .5])
+  for (const [l, r] of [[.60,.36], [.52,.44], [.44,.52], [.36,.60]]) {
+    observe(['Right', r, .5], ['Right', l, .48])
+    check('left', l)
+    check('right', r)
+  }
+  tracker.disable()
+  observe(['Left', .28, .50, .78])
+  check('right', .28)
+  t += 1
+  observe(['Left', .36, .50, .99])
+  check('left', .36) // a newly acquired hand can start across the center
+  tracker.disable()
+  observe(['Left', .44, .5], ['Right', .58, .5])
+  check('left', .44)
+  tracker.updatePointerCentering(true, true)
+  observe(['Left', .44, .5], ['Right', .58, .5])
+  check('left', .58)
+  check('right', .44)
+  tracker.updatePointerCentering(false)
+  observe(['Right', .58, .51], ['Left', .44, .49])
+  check('left', .58)
+  check('right', .44)
+  tracker.disable()
+  observe(['Left', .68, .5, .98], ['Left', .681, .5, .76])
+  assert.deepEqual(tracker.status().hands, { left: true, right: false }, 'two overlapping copies of the same palm count once')
+  assert.equal(tracker.status().boxes.length, 1)
+}
+
 {
   const tracker = createCameraTracker({ now: () => 1 })
   const hand = (x, y) => Array.from({ length: 21 }, () => ({ x, y, z: 0 }))

@@ -12,6 +12,7 @@ import { createFrameBudget } from "./frame-budget.js"
 import { createWorkerLandmarker } from "./worker-client.js"
 import { createCameraPointer } from "./pointer.js"
 import { createPointerPresence } from "./pointer-presence.js"
+import { assignCameraHands } from "./hand-assignment.js"
 
 // MediaPipe landmark indices. The wrist and the base of the middle finger straddle the palm, so
 // their midpoint tracks the hand as a whole rather than a finger that happens to be extended.
@@ -78,6 +79,7 @@ export function createCameraTracker({
   let generation = 0
   let frameTimes = []
   let contradicted = 0
+  let centeringBothHands = false
   let lastSignature = ""
   let lastEmit = 0
   let failures = 0
@@ -107,6 +109,7 @@ export function createCameraTracker({
     state.boxes = []
     state.mismatch = false
     contradicted = 0
+    centeringBothHands = false
     frameTimes = []
     state.fps = 0
     frameBudget = createFrameBudget({ maxFps: state.execution === "worker" ? 24 : 20 })
@@ -116,7 +119,7 @@ export function createCameraTracker({
     const seen = { left: null, right: null }
     const hands = result?.handedness ?? []
     const boxes = []
-    const candidates = {}
+    const detections = []
     for (let i = 0; i < hands.length; i += 1) {
       const label = hands[i][0]?.categoryName
       const role = handedToRole(label)
@@ -135,26 +138,20 @@ export function createCameraTracker({
       // verdict uses, so the box traces the whole hand the player can see.
       const xs = points.map((p) => p.x)
       const ys = points.map((p) => p.y)
-      boxes.push({
-        role,
+      detections.push({
+        label: role,
         confidence: hands[i][0]?.score ?? null,
-        x0: Math.min(...xs), x1: Math.max(...xs),
-        y0: Math.min(...ys), y1: Math.max(...ys),
-        inFrame,
+        box: { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), inFrame },
+        frame: { t, x, y, inFrame, w: [wrist.x, wrist.y], m: [middle.x, middle.y] },
       })
-      // A duplicate label must contribute only one sample per frame. Prefer the
-      // in-frame, higher-confidence hand instead of whichever detection comes last.
-      const confidence = hands[i][0]?.score ?? 0
-      const previous = candidates[role]
-      if (!previous || (inFrame && !previous.inFrame) || (inFrame === previous.inFrame && confidence > previous.confidence)) {
-        candidates[role] = { t, x, y, inFrame, confidence, w: [wrist.x, wrist.y], m: [middle.x, middle.y] }
-      }
     }
+    const candidates = assignCameraHands(detections, buffers, t, centeringBothHands)
     const pointerFrames = {}
     for (const role of ["left", "right"]) {
       const candidate = candidates[role]
       if (!candidate) continue
-      const { confidence, ...frame } = candidate
+      const { frame } = candidate
+      boxes.push({ ...candidate.box, role, confidence: candidate.label === role ? candidate.confidence : null })
       seen[role] = { x: frame.x, y: frame.y }
       buffers[role].push(frame)
       if (frame.inFrame) pointerFrames[role] = { x: frame.x, y: frame.y, t: frame.t }
@@ -234,6 +231,7 @@ export function createCameraTracker({
     },
     resetPointerCentering: () => pointer.reset(),
     updatePointerCentering(active, requireBoth = false) {
+      centeringBothHands = active && requireBoth
       const time = now()
       const aspect = video?.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 1
       const frames = ['left', 'right'].map(hand => active ? pointerPresence.read(hand, time) : null)

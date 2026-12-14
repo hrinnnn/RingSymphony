@@ -1402,7 +1402,7 @@ function freeLoop() {
     .map(hand => `${hand === "left" ? "左手" : "右手"}已选 ${names([...handSelections[hand]])}`).join(" · ")
   let hint = !freeReady ? "" : ending ? "小节结束后收束"
     : selectedHint || (freePlaying ? "" : "挥第一拍、前指或按 F 起奏")
-  if (centering) hint = "双手放在自然的指挥位置，保持不动约 2 秒"
+  if (centering) hint = "双手自然分开，左手放左边、右手放右边，保持不动约 2 秒"
   else if (freeReady && !ending) {
     const drawing = FREE_HANDS.filter(hand => ringLassos[hand] && !ringLassos[hand].cancelled)
     const positionHint = drawing.length

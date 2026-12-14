@@ -50,11 +50,11 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
       <p class="ring-camera-status" aria-live="polite"></p>
       <div class="camera-preview" hidden>
         <div class="camera-frame"><canvas class="camera-overlay"></canvas></div>
-        <p class="camera-hint">自由指挥起奏前，让手在自然的准备位置静止约 2 秒，光标会自动回中。小幅移动即可圈选；容易碰到边缘时调大移动倍率。灰色光标表示跟丢并停在原处，恢复后松开按钮重试。</p>
+        <p class="camera-hint">自由指挥起奏前，双手自然分开，左手放左边、右手放右边，静止约 2 秒以确认左右手并让光标回中。小幅移动即可圈选；容易碰到边缘时调大移动倍率。灰色光标表示跟丢并停在原处，恢复后松开按钮重试。</p>
       </div>
       <label class="setting-row"><span>光标移动倍率</span><b class="camera-pointer-value"></b></label>
       <input class="camera-pointer-gain" type="range" min="1" max="2.4" step="0.1" aria-label="光标移动倍率">
-      <p class="camera-mismatch" hidden>左右手似乎反了：画面里的左右与戒指的左右不一致，请检查戒指戴在哪只手上，或点「交换左右」。</p>
+      <p class="camera-mismatch" hidden>画面中双手的位置交叉了。请把双手放回各自一侧，再查看左右手标签。</p>
       <details class="camera-debug">
         <summary>摄像头判断统计</summary>
         <p class="camera-reasons">还没有击拍</p>
