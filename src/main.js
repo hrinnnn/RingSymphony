@@ -14,6 +14,7 @@ import { createGestureLog } from "./ring/gesture-log.js"
 import { buildPieceChart, PIECES } from "./repertoire.js"
 import { createSwingEar } from "./ring/detectors.js"
 import { createSettings } from "./settings.js"
+import { createSwell } from "./swell.js"
 import { createWorld } from "./world.js"
 
 const statusEl = document.querySelector("#status")
@@ -180,6 +181,7 @@ function setMode(next) {
   exitEl.hidden = next === "home"
   if (conductEl && next !== "playing" && next !== "count-in") conductEl.hidden = true
   if (next !== "playing" && next !== "count-in") delete cueHintEl.dataset.handCue
+  delete cueHintEl.dataset.swell
   document.body.dataset.mode = next
   cameraPanel.setFreeMode?.(next === "free")
   refreshAimSize()
@@ -308,6 +310,7 @@ function scoreCue(cue, kind, delta, reason) {
     world.pose("left", "circle")
   }
   if (cue.kind === "dynamics") {
+    cue.showEndUntil = songSeconds() + 0.4
     const duration = cue.until === undefined
       ? chart.beat * 3
       : Math.max(chart.beat, cue.until - Math.max(cue.time, songSeconds()))
@@ -409,6 +412,35 @@ function resetHandInput() {
   ring.resetGestureState?.()
 }
 
+// Captured levels post their cues to the recorder. Keep sensor state and
+// methods separate so the cue list stays serializable.
+const swellStates = new WeakMap()
+function swellFor(cue) {
+  if (!swellStates.has(cue)) swellStates.set(cue, createSwell(cue, cues))
+  return swellStates.get(cue)
+}
+
+function finishSwell(cue, started) {
+  const delta = started - cue.time
+  scoreCue(cue, Math.abs(delta) <= PERFECT ? "perfect" : "good", delta)
+}
+
+function followSwell(cue, at) {
+  const swell = swellFor(cue)
+  // Prefer the hand free of beats if both hands start on the same frame.
+  for (const hand of swell.freeHand === "left" ? ["left", "right"] : ["right", "left"]) {
+    if (swell.owner && swell.owner !== hand) continue
+    const palm = camera.hand?.(hand)
+    swell.measure(hand, palm, palm ? null : ring.input?.palmTravel?.(hand), at)
+    const started = swell.completedBy(hand)
+    if (started != null) {
+      world.pose(hand, "palm", cue.direction)
+      finishSwell(cue, started)
+      return
+    }
+  }
+}
+
 function playPalm(direction, at = inputNow(), hand = "left", fromRing = false) {
   if (mode === "free") {
     freeNudge(direction, hand, fromRing)
@@ -417,13 +449,23 @@ function playPalm(direction, at = inputNow(), hand = "left", fromRing = false) {
   if (mode !== "playing" && mode !== "count-in") return
   const found = nearest(at, hand, "dynamics")
   if (found) {
+    const swell = swellFor(found.cue)
+    if (swell.finishing || (swell.owner && swell.owner !== hand)) return
+    // A beat often also produces a delayed palm event from the same stroke.
+    if (fromRing && cues.some(cue => {
+      if (cue.kind !== "beat") return false
+      const delta = cue.hand === hand ? cue.delta : cue.hits?.[hand]?.delta
+      return delta != null && Math.abs(cue.time + delta - at) <= PALM_CONFIRM_GRACE
+    })) return
     world.pose(hand, "palm", direction)
     if (found.cue.direction !== direction) {
       toast(found.cue.direction === "up" ? "方向不符 · 请抬掌" : "方向不符 · 请压掌")
       return
     }
-    const kind = Math.abs(found.delta) <= PERFECT ? "perfect" : "good"
-    scoreCue(found.cue, kind, found.delta)
+    if (!fromRing) return finishSwell(found.cue, at)
+    swell.confirm(hand, at, inputNow())
+    const started = swell.completedBy(hand)
+    if (started != null) finishSwell(found.cue, started)
   } else if (!fromRing) world.pose(hand, "palm", direction)
 }
 
@@ -1483,10 +1525,17 @@ function loop() {
     : (now - chart.countIn) / beatStep
   beatDots.forEach((dot, i) => dot.classList.toggle("active", Math.floor(conductingBeat) % chart.meter === i))
   const inputAt = now - settings.latency
+  // An assist earned just before the deadline keeps its last 120 ms of animation.
+  const activeSwell = cues.find(cue => cue.kind === "dynamics" && !cue.result &&
+    (heldCueOpen(cue, inputAt) || swellStates.get(cue)?.finishing))
+  if (activeSwell) followSwell(activeSwell, inputAt)
   const approachingCut = cues.find(cue => cue.kind === "cut" && !cue.result &&
     inputAt >= cue.time - cutoffLead() - PERFECT && inputAt <= cue.time + GOOD)
-  const nextGesture = approachingCut ?? cues.find((cue) => cue.kind !== "beat" && !cue.result &&
-    (cue.kind === "cut" ? inputAt : now) <= (cue.until ?? cue.time + GOOD))
+  const nextGesture = approachingCut ?? cues.find(cue => {
+    if (cue.kind === "beat" || cue.result) return false
+    const at = cue.kind === "cut" || cue.kind === "dynamics" ? inputAt : now
+    return cue === activeSwell || at <= (cue.until ?? cue.time + GOOD)
+  })
   const leftRing = !manual("left")
   const rightRing = !manual("right")
   let hint
@@ -1504,12 +1553,21 @@ function loop() {
       const action = leftRing || rightRing ? "握拳 · 收束" : "按 G · 收束"
       hint = inputAt < nextGesture.time - cutoffLead() ? `准备 · ${action}` : action
     }
-    else if (nextGesture.direction === "up") hint = "抬掌 · 渐强 · 任一手"
-    else hint = "压掌 · 渐弱 · 任一手"
+    else {
+      const action = nextGesture.direction === "up" ? "抬掌 · 渐强" : "压掌 · 渐弱"
+      const { owner, freeHand } = swellFor(nextGesture)
+      const side = (owner ?? freeHand) === "left" ? "左手" : "右手"
+      hint = nextGesture === activeSwell ? `${action} · ${owner ? "" : "建议"}${side}` : `准备 · ${side}${action}`
+    }
   } else if (chart.musicEnd !== undefined && now >= chart.musicEnd) hint = "收束 · 结算中"
   else hint = rightRing ? "箭头落到判定线时，按箭头的方向打拍" : "箭头落到判定线时，按同方向打拍"
   if (handCue) cueHintEl.dataset.handCue = ""
   else delete cueHintEl.dataset.handCue
+  if (activeSwell && nextGesture === activeSwell) {
+    const remaining = (activeSwell.until - inputAt) / (activeSwell.until - activeSwell.time)
+    cueHintEl.dataset.swell = ""
+    cueHintEl.style.setProperty?.("--remaining", Math.min(1, Math.max(0, remaining)))
+  } else delete cueHintEl.dataset.swell
   if (cueHintEl.textContent !== hint) cueHintEl.textContent = hint
   if (mode === "playing") {
     const bar = Math.min(chart.bars, Math.floor((now - chart.countIn) / (chart.meter * chart.beat)) + 1)
@@ -1521,10 +1579,10 @@ function loop() {
     const ringCue = (cue.hand !== "left" && rightRing) || (cue.hand !== "right" && leftRing)
     const grace = (ringCue ? RING_GESTURE_GRACE[cue.kind] ?? 0.5 : LATE_GRACE) + delay
     const openUntil = (cue.kind === "cue" ? cue.time + GOOD : cue.until ?? cue.time + GOOD) + grace
-    // The bar and the spotlights live exactly as long as the cue can still succeed,
-    // so a miss clears them on the same frame it is scored.
+    // Delayed ring events can still arrive after the visible window closes.
+    // Only their original gesture time is eligible for scoring.
     cue.openUntil = openUntil
-    if (!cue.result && now > openUntil) {
+    if (!cue.result && now > openUntil && !swellStates.get(cue)?.finishing) {
       const single = cue.hits?.left || cue.hits?.right
       if (single) scoreCue(cue, "good", single.delta, single.reason)
       else scoreCue(cue, "miss")
@@ -1558,28 +1616,30 @@ function loop() {
         pointCues.set(cue.part, Math.min(1, (now - start) / (cue.time - start)))
       }
     }
-    if (cue.result || cue.kind === "beat") continue
+    if (cue.result || cue.kind === "beat" || (cue.kind === "dynamics" && cue !== activeSwell)) continue
     const early = gestureLead(cue)
     if (now < cue.time - early || now > (cue.openUntil ?? cue.until ?? cue.time + 0.4)) continue
     for (const part of gestureParts(cue)) pending.set(part, "in")
   }
-  const soon = approachingCut ?? cues.find((cue) => {
-    if (cue.result || cue.kind === "beat") return false
+  // Canon and Nachtmusik end a swell on the cutoff. Keep a moving wall on
+  // stage through its scoring frame while the text already cues the cutoff.
+  const movingSwell = activeSwell && swellFor(activeSwell).owner ? activeSwell : null
+  const soon = movingSwell ?? approachingCut ?? activeSwell ?? cues.find((cue) => {
+    if (cue.result || cue.kind === "beat" || cue.kind === "dynamics") return false
     const early = gestureLead(cue)
     return now >= cue.time - early && now <= (cue.openUntil ?? cue.until ?? cue.time + 0.4)
-  })
-  const hand = handLift()
+  }) ?? cues.find(cue => cue.showEndUntil > now)
   const early = soon ? gestureLead(soon) : warn
   const clock = soon && soon.until ? Math.min(1, Math.max(0, (now - soon.time) / Math.max(0.001, soon.until - soon.time))) : 1
-  const shownLift = hand ?? (soon?.direction === "down" ? 1 - clock : clock)
+  const progress = soon?.kind === "dynamics" ? (soon.result ? 1 : swellFor(soon).progress) : clock
   const arrive = soon ? Math.min(1, Math.max(0, (now - (soon.time - early)) / early)) : 0
   const prompt = soon && {
     kind: soon.kind === "cue" ? "point" : soon.kind === "dynamics" ? "swell" : soon.kind,
     part: soon.part,
     parts: soon.kind === "cut" ? [...playing] : (soon.parts || (soon.part ? [soon.part] : "all")),
     dir: soon.direction,
-    progress: clock,
-    lift: shownLift,
+    progress,
+    lift: soon.direction === "down" ? 1 - progress : progress,
   }
   const scoreLine = conductLine(now)
   lane.update(now, chart, world.screenPositions())
@@ -1625,13 +1685,6 @@ function aimedSection(hand = "left") {
   const x = seen ? (1 - seen.x) * view.clientWidth : mouseX
   if (x == null) return null
   return world.sectionAt?.(x) || null
-}
-
-// Camera y grows downward. Normalize the hand height for the dynamics prompt.
-function handLift() {
-  const seen = camera.hand?.("left") ?? camera.hand?.("right")
-  if (!seen) return null
-  return Math.min(1, Math.max(0, (0.72 - seen.y) / 0.4))
 }
 
 const HAND_WORD = { right: "右手打拍", left: "左手打拍", both: "双手重音", free: "放手", cut: "收束" }

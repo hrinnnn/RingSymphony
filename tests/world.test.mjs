@@ -120,6 +120,32 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
 world.showChamber(false)
 width = 1440; height = 900; world.resize()
 console.log('Chamber placement: five pickable performers and clearance around the piano')
+{
+  const volume = scene.getObjectByName('Volume cue')
+  const [wall, target, edge, arrow] = volume.children
+  for (const dir of ['up', 'down']) {
+    let lastArrowY
+    for (const progress of [0, 0.5, 1]) {
+      const lift = dir === 'up' ? progress : 1 - progress
+      world.update(5, new Set(), {
+        selected: new Set(), pending: new Map([['flute', 'in']]),
+        prompt: { kind: 'swell', parts: 'all', dir, progress, lift },
+      })
+      assert.ok(volume.visible && arrow.visible)
+      assert.equal(scene.getObjectByName('Gesture meter').visible, false)
+      assert.equal(wall.visible, lift > 0)
+      assert.equal(target.visible, progress < 1)
+      assert.equal(wall.position.y - wall.scale.y / 2, 0, 'the base of the wall stays fixed')
+      assert.equal(wall.position.y + wall.scale.y / 2, edge.position.y)
+      assert.equal(arrow.rotation.z, dir === 'up' ? 0 : Math.PI)
+      if (lastArrowY !== undefined) assert.equal(arrow.position.y > lastArrowY, dir === 'up')
+      lastArrowY = arrow.position.y
+      if (progress === 1) assert.equal(edge.position.y, target.position.y)
+    }
+  }
+  world.update(5, new Set())
+  assert.equal(volume.visible, false, 'a cue cannot leave a wall behind')
+}
 for (const part of ['violin', 'flute']) {
   world.update(5.5, new Set(), {
     selected: new Set(), pending: new Map([['cello', 'in'], [part, 'in']]),

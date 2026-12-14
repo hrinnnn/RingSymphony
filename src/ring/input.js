@@ -806,6 +806,15 @@ export function createRingInput({
     live(hand) {
       return [...rings.values()].some((ring) => ring.hand === hand && present(ring))
     },
+    palmTravel(hand) {
+      for (const ring of rings.values()) {
+        if (ring.hand !== hand || !ring.detector || !present(ring)) continue
+        const source = ring.detector.palmTravel
+        const flipped = hand === "left" && palmCalibration.ready && palmCalibration.upObserved === "down"
+        return { source, height: flipped ? -source.height : source.height, t: ring.lastT }
+      }
+      return null
+    },
     calibrate(handDirection) {
       const ring = [...rings.values()].find((item) => item.hand === "right" && present(item))
       if (!ring) throw new Error("右手指环未连接")

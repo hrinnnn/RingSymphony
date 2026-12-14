@@ -767,10 +767,6 @@ export function createWorld(canvas, laneCanvas) {
   const noteGeo = new THREE.PlaneGeometry(0.26, 0.26)
   let lastFrame = performance.now() / 1000
 
-  const band = mesh(scene, new THREE.PlaneGeometry(1.4, 1.6), glow(0xe6c98a, 0))
-  band.castShadow = false
-  band.receiveShadow = false
-  band.visible = false
   const sectionOrder = Object.keys(SECTION_COLOR)
   function sectionLightingPositions(ensemble) {
     return new Map(sectionOrder.map((part) => {
@@ -933,10 +929,25 @@ export function createWorld(canvas, laneCanvas) {
     mat.toneMapped = false
   }
   const flyers = Array.from({ length: 12 }, () => makeArrow(true))
+  const swell = new THREE.Group()
+  swell.name = "Volume cue"
+  swell.visible = false
+  scene.add(swell)
+  const band = mesh(swell, new THREE.PlaneGeometry(1, 1), glow(0xfff4df, 0.36))
+  const targetLine = mesh(swell, new THREE.PlaneGeometry(1, 0.018), glow(0xffd887, 0.85))
+  const edge = mesh(swell, new THREE.PlaneGeometry(1, 0.025), glow(0xfff6df, 0.95))
+  for (const piece of [band, targetLine, edge]) {
+    piece.castShadow = piece.receiveShadow = false
+  }
   const swellSign = makeArrow()
-  swellSign.removeFromParent()
-  scene.add(swellSign)
-  let displayedLift = 0
+  swell.add(swellSign)
+  swellSign.visible = true
+  swellSign.scale.set(1.32, 1.08, 1)
+  arrowRim.color.setHex(0x503416)
+  for (const layer of swellSign.children) {
+    layer.material.depthTest = false
+    layer.renderOrder += 2
+  }
   function createMeter(name) {
     const meter = new THREE.Group()
     meter.name = name
@@ -1109,7 +1120,7 @@ export function createWorld(canvas, laneCanvas) {
       item.rotation.set(index ? 0 : 0.45, 0, 0)
     })
     syncBeats(0, [], 1)
-    swellSign.visible = false
+    swell.visible = false
     meter.group.visible = false
     for (const pointMeter of pointMeters) pointMeter.group.visible = false
     for (const marker of targetMarkers) marker.group.visible = false
@@ -1340,29 +1351,35 @@ export function createWorld(canvas, laneCanvas) {
       arch.rotation.set(0, 0, 0)
     } else arch.visible = false
     const arrive = Math.min(1, Math.max(0, sections.arrive ?? 0))
-    if (asked && asked.kind !== "point" && shown.length) {
+    if (asked && asked.kind !== "point" && asked.kind !== "swell" && shown.length) {
       const center = shown.reduce((sum, spot) => sum.add(spot), new THREE.Vector3()).multiplyScalar(1 / shown.length)
       center.y += 2.85
       updateMeter(meter, center, arrive)
     } else meter.group.visible = false
     const targets = asked?.kind === "swell" ? ensemble.filter(person => askedNames.includes(person.userData.part)) : []
-    if (asked?.kind === "swell" && targets.length) {
-      const center = targets.reduce((sum, person) => sum.add(person.position), new THREE.Vector3()).multiplyScalar(1 / targets.length)
-      const targetLift = Math.max(0.15, asked.lift ?? asked.progress ?? 0)
-      displayedLift = swellSign.visible ? THREE.MathUtils.lerp(displayedLift, targetLift, 1 - Math.exp(-dt * 13)) : targetLift
-      const lift = displayedLift
-      const column = 0.5 + lift * 2.4
-      band.visible = true
-      band.position.set(center.x, center.y + column / 2, center.z + 0.25)
-      band.scale.set(Math.max(0.9, targets.length * 0.28), column / 1.6, 1)
-      band.material.opacity = 0.3 + lift * 0.48
-      swellSign.visible = true
-      swellSign.rotation.set(0, 0, asked.dir === "down" ? Math.PI : 0)
-      swellSign.position.set(center.x, center.y + 1.25 + lift * 2.2, center.z + 0.75)
-      swellSign.scale.setScalar(1.7)
-    } else {
-      band.visible = false
-      swellSign.visible = false
+    swell.visible = targets.length > 0
+    if (swell.visible) {
+      const down = asked.dir === "down"
+      const height = 2.1
+      const width = Math.max(1.25, targets.length * 0.38)
+      const column = height * clamp01(asked.lift ?? (down ? 1 : 0))
+      swell.position.set(0, 0, 0)
+      for (const person of targets) swell.position.add(person.position)
+      swell.position.divideScalar(targets.length)
+      swell.position.z += 0.25
+      band.visible = edge.visible = column > 0
+      band.position.y = column / 2
+      band.scale.set(width, column, 1)
+      edge.scale.x = targetLine.scale.x = width
+      edge.position.y = column
+      targetLine.position.y = down ? 0 : height
+      const complete = asked.progress === 1
+      targetLine.visible = !complete
+      arrowFace.color.setHex(complete ? 0xa3edda : 0xffd477)
+      edge.material.color.setHex(complete ? 0xa3edda : 0xfff6df)
+      // Seat the rim of the arrow directly on the moving edge in both directions.
+      swellSign.rotation.z = down ? Math.PI : 0
+      swellSign.position.y = column + (down ? 0.36 : 0.30) * 1.18 * swellSign.scale.y
     }
     if (sections.score !== undefined) paintScore(sections.score)
     if (lanePlane.visible) {
@@ -1441,7 +1458,7 @@ export function createWorld(canvas, laneCanvas) {
     lanePlane.visible = value
     beatRoot.visible = value
     if (!value) {
-      swellSign.visible = false
+      swell.visible = false
       meter.group.visible = false
       for (const pointMeter of pointMeters) pointMeter.group.visible = false
     }

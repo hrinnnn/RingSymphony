@@ -7,6 +7,7 @@ import { WebSocket } from 'ws'
 import { startBridge } from '../bridge/server.mjs'
 import { createBeatDetector, createFistDetector, createHandDetector, createGravity } from '../src/ring/detectors.js'
 import { createRingInput } from '../src/ring/input.js'
+import { createSwell } from '../src/swell.js'
 
 const recording = async (cls, person) => {
   const raw = JSON.parse(await readFile(new URL(`../recordings/${cls}/${person}.json`, import.meta.url), 'utf8'))
@@ -88,6 +89,61 @@ for (const person of people) {
   assert.ok(count(up, 'palm', 'up') > count(up, 'palm', 'down'), `${person} left beats must not swallow a rise`)
 }
 console.log('Left ring: conducting strokes are beats, and a rise is still a palm: pass')
+
+// Drive a cue directly from recorded sensor samples without a camera or a
+// discrete palm event. The display must traverse intermediate heights.
+for (const [direction, motion] of [['up', '上升'], ['down', '下降']]) {
+  const frames = await recording(motion, 'yyh')
+  let now = 10
+  const input = createRingInput({ boundHands: { left: 'test' }, WebSocketImpl: null, now: () => now, storage: null })
+  const swell = createSwell({ direction, time: 0, until: 2.25 }, [])
+  let midway = false
+  for (const [i, { t, acc, gyr }] of frames.entries()) {
+    const elapsed = t - frames[0].t
+    if (elapsed > 2.25) break
+    now = elapsed + 10
+    input.feed({ type: 'imu', address: 'test', timestamp: t, sequence: i, acc, gyr })
+    if (i % 5) continue
+    const before = swell.progress
+    const sample = input.palmTravel('left')
+    assert.equal(sample.t, t, 'a ring reading keeps the device timestamp across display frames')
+    swell.measure('left', null, sample, elapsed)
+    assert.ok(swell.progress >= before)
+    if (swell.progress > 0.25 && swell.progress < 0.75) midway = true
+  }
+  assert.ok(midway, `${motion} passes through a partial height`)
+  assert.equal(swell.progress, 1, `${motion} completes with just the ring`)
+}
+
+// Display frames are faster than sensor packets. Reusing a packet must never
+// turn a half stroke into a completed one, even during a Bluetooth dropout.
+for (const direction of ['up', 'down']) {
+  const swell = createSwell({ direction, time: 0, until: 2 }, [])
+  const source = {}
+  const sample = { source, height: 0, t: 5 }
+  swell.measure('left', null, sample, 0)
+  sample.height = direction === 'up' ? 0.14 : -0.14
+  sample.t = 5.1
+  swell.measure('left', null, sample, 0.1)
+  const partial = swell.progress
+  assert.ok(partial > 0.5 && partial < 0.8)
+  swell.confirm('right', 0.12)
+  assert.equal(swell.completedBy('right'), null, 'an event-only input cannot steal the other hand’s cue')
+  for (const at of [0.18, 0.28, 0.41]) swell.measure('left', null, sample, at)
+  assert.equal(swell.progress, partial)
+  assert.equal(swell.finishing, false)
+  // A reset starts a new position reference and a new stillness interval.
+  sample.source = {}
+  sample.height = 0
+  sample.t = 1
+  swell.measure('left', null, sample, 0.5)
+  assert.equal(swell.finishing, false)
+  sample.t = 1.16
+  swell.measure('left', null, sample, 0.66)
+  assert.equal(swell.finishing, true)
+  swell.measure('left', null, null, 0.78)
+  assert.equal(swell.completedBy('left'), 0.1)
+}
 
 // Fist: most of the ≈10 fists per recording are found, and ordinary movement never triggers it.
 for (const person of people) {

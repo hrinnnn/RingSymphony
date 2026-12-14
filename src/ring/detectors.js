@@ -293,6 +293,9 @@ export function createLeftDetector(options = {}) {
   const gravity = createGravity()
   const smooth = []
   let vUp = 0
+  // Only differences within a single volume cue are meaningful. A new detector
+  // (including after a packet gap) starts a new, unrelated reference.
+  const palmTravel = { height: 0 }
   let lastT = null
   let lastStrike = -Infinity
   let lastPalm = -Infinity
@@ -302,6 +305,7 @@ export function createLeftDetector(options = {}) {
   let candidate = null
   let still = 0
   return {
+    palmTravel,
     get vUp() { return vUp },
     push(frame, pointDue) {
       const { t, acc, gyr } = frame
@@ -341,6 +345,7 @@ export function createLeftDetector(options = {}) {
         still += dt
         if (still > 0.15) vUp = 0
       } else still = 0
+      if (Math.abs(vUp) > 0.12) palmTravel.height += vUp * dt
 
       if (t - lastPalm > o.palmLockout) {
         if (!candidate && Math.abs(vUp) > o.palmSpeed) candidate = { start: t, peak: vUp, peakT: t }
@@ -375,6 +380,7 @@ export function createHandDetector(hand, options = {}) {
   function resetCircle() { if (circle) circle = createCircleDetector() }
   return {
     hand,
+    get palmTravel() { return motion.palmTravel },
     get beatCandidate() { return beat.candidate },
     resetBeatCandidate: beat.resetCandidate,
     resetCircle,

@@ -8,6 +8,7 @@ import { PART_INFO, PARTS } from '../src/mixer.js'
 import { createGestureLog } from '../src/ring/gesture-log.js'
 import { createFistDetector } from '../src/ring/detectors.js'
 import { createRingInput } from '../src/ring/input.js'
+import { createSwell } from '../src/swell.js'
 import { GOOD } from '../src/judge.js'
 import { createCameraLasso, hasLassoArea, lassoParts, pathLength } from '../src/lasso.js'
 import { LOOP_BARS } from '../src/score.js'
@@ -42,6 +43,7 @@ globalThis.document = { body: makeNode(), querySelector: node, querySelectorAll:
 globalThis.window = { addEventListener: (name,fn) => keys[name]=fn, setTimeout() {}, clearTimeout() {} }
 globalThis.requestAnimationFrame = fn => { nextFrame = fn }
 globalThis.__controller = {
+  createSwell,
   setDynamics: (value, duration) => { audio.dynamics = value; audio.dynamicsDuration = duration },
   currentDynamics: () => audio.dynamics, setFreeExpression: value => { audio.expression = value },
   setPart: (part,on) => { if(on)audio.parts.add(part) },
@@ -263,6 +265,157 @@ tick(descendingPalm.time)
 gesture('palm', 'right', { dir: 'down' })
 assert.equal(pageHits.at(-1)[0].direction, 'down')
 assert.equal(pageHits.at(-1)[1], 'perfect', 'the right hand can also score a downward palm')
+
+// A measured volume cue follows travel, independent of speed and starting height.
+await node('#retry').handlers.click()
+const swellHits = () => pageHits.filter(([cue]) => cue.kind === 'dynamics')
+const beforeTravel = swellHits().length
+const raiseAt = delayedPalm.time
+trackedHands.left = { x: 0.7, y: 0.56 }
+trackedHands.right = { x: 0.3, y: 0.85 }
+tick(raiseAt)
+assert.equal(world.visual.prompt.lift, 0)
+assert.match(node('#cue-hint').textContent, /建议左手/)
+gesture('beat', 'right', { dir: 'down' })
+trackedHands.right.y = 0.3
+tick(raiseAt + 0.08)
+gesture('palm', 'right', { dir: 'up', age: 0.08 })
+assert.equal(swellHits().length, beforeTravel, 'a scored beat cannot also complete a swell')
+trackedHands.left.y = 0.53
+tick(raiseAt + 0.12)
+assert.ok(world.visual.prompt.lift > 0 && world.visual.prompt.lift < 0.2)
+trackedHands.left.y = 0.47
+tick(raiseAt + 0.6)
+const shortLift = world.visual.prompt.lift
+assert.ok(shortLift > 0.4 && shortLift < 0.5)
+gesture('palm', 'left', { dir: 'up' })
+assert.equal(swellHits().length, beforeTravel, 'an early palm event cannot finish a short stroke')
+assert.equal(audio.dynamics, 1)
+trackedHands.left.y = 0.54
+tick(raiseAt + 0.75)
+assert.equal(world.visual.prompt.lift, shortLift, 'a reversal cannot pull the wall down')
+trackedHands.left.y = 0.47
+tick(raiseAt + 0.95)
+assert.equal(world.visual.prompt.lift, shortLift, 'repeating a stroke below halfway cannot earn a finish')
+trackedHands.left.y = 0.36
+tick(raiseAt + 1.4)
+assert.equal(world.visual.prompt.lift, 1)
+assert.equal(swellHits().at(-1)[1], 'perfect', 'timing uses the start even on a slow stroke')
+assert.equal(audio.dynamics, 1.6)
+trackedHands.left.y = 0.72
+tick(raiseAt + 1.56)
+assert.equal(world.visual.prompt.lift, 1, 'the endpoint stays locked briefly after hitting the target')
+tick(raiseAt + 1.9)
+assert.notEqual(world.visual.prompt?.kind, 'swell')
+assert.equal(swellHits().length, beforeTravel + 1)
+assert.doesNotThrow(() => structuredClone(swellHits().at(-1)[0]), 'a swell can be posted to the recorder')
+
+const lowerAt = descendingPalm.time
+trackedHands.left.y = 0.31
+tick(lowerAt)
+assert.equal(world.visual.prompt.lift, 1)
+trackedHands.left.y = 0.41
+tick(lowerAt + 0.05)
+const halfDown = world.visual.prompt.lift
+assert.ok(halfDown > 0.4 && halfDown < 0.6)
+trackedHands.left.y = 0.33
+tick(lowerAt + 0.08)
+assert.equal(world.visual.prompt.lift, halfDown, 'a down cue can only shrink')
+trackedHands.left.y = 0.52
+tick(lowerAt + 0.13)
+assert.equal(world.visual.prompt.lift, 0)
+assert.equal(audio.dynamics, 0.7)
+assert.equal(swellHits().length, beforeTravel + 2, 'a fast push needs no hold or palm event')
+
+await node('#retry').handlers.click()
+trackedHands.left.y = 0.76
+tick(raiseAt)
+trackedHands.left.y = 0.65
+tick(raiseAt + 0.35)
+const partial = world.visual.prompt.lift
+delete trackedHands.left
+tick(raiseAt + 1)
+assert.equal(world.visual.prompt.lift, partial, 'a missing hand never hands the wall to a timer')
+trackedHands.left = { x: 0.72, y: 0.2 }
+tick(raiseAt + 1.25)
+assert.equal(world.visual.prompt.lift, partial, 'reacquiring a hand elsewhere is not travel')
+trackedHands.left.y = 0.03
+tick(delayedPalm.until + 0.01)
+assert.notEqual(world.visual.prompt?.kind, 'swell', 'new motion after the deadline is ignored')
+tick(delayedPalm.until + 0.8)
+assert.equal(swellHits().at(-1)[1], 'miss')
+assert.equal(audio.dynamics, 1, 'an incomplete stroke does not change volume')
+delete trackedHands.left
+delete trackedHands.right
+
+// Hand ownership covers both camera travel and delayed discrete gestures.
+await node('#retry').handlers.click()
+const beforeAssist = swellHits().length
+trackedHands.left = { x: 0.7, y: 0.7, t: 0 }
+trackedHands.right = { x: 0.3, y: 0.6, t: 0 }
+tick(raiseAt)
+trackedHands.left = { x: 0.7, y: 0.574, t: 0.1 } // 60% of the visible range
+tick(raiseAt + 0.1)
+const heldLift = world.visual.prompt.lift
+assert.ok(Math.abs(heldLift - 0.6) < 1e-8)
+trackedHands.right = { x: 0.3, y: 0.1, t: 0.16 }
+tick(raiseAt + 0.16)
+gesture('palm', 'right', { dir: 'up' })
+gesture('palm', 'right', { dir: 'down' })
+tick(raiseAt + 0.45)
+assert.equal(world.visual.prompt.lift, heldLift, 'neither the other hand nor a frozen camera feed can finish the cue')
+assert.equal(swellHits().length, beforeAssist)
+trackedHands.left.t = 0.18
+tick(raiseAt + 0.48)
+trackedHands.left.t = 0.25
+tick(raiseAt + 0.55)
+tick(raiseAt + 0.61)
+assert.ok(Math.abs(world.visual.prompt.lift - 0.8) < 1e-8, '150 ms of stillness starts a 120 ms finish')
+assert.equal(swellHits().length, beforeAssist, 'the score waits for the endpoint')
+delete trackedHands.left
+tick(raiseAt + 0.67)
+assert.equal(world.visual.prompt.lift, 1, 'an earned finish survives loss of tracking')
+assert.equal(swellHits().length, beforeAssist + 1)
+assert.equal(swellHits().at(-1)[1], 'perfect', 'the assisted stroke is graded on its original onset')
+assert.equal(audio.dynamics, 1.6)
+delete trackedHands.right
+
+// A return from halfway is enough, even if the hand goes right back to its start.
+trackedHands.left = { x: 0.7, y: 0.3 }
+tick(lowerAt)
+trackedHands.left.y = 0.4075
+tick(lowerAt + 0.1)
+assert.ok(Math.abs(world.visual.prompt.lift - 0.5) < 1e-8)
+trackedHands.left.y = 0.405
+tick(lowerAt + 0.14)
+assert.ok(Math.abs(world.visual.prompt.lift - 0.5) < 1e-8, 'small jitter is not a return')
+trackedHands.left.y = 0.3
+tick(lowerAt + 0.2)
+tick(lowerAt + 0.26)
+assert.ok(Math.abs(world.visual.prompt.lift - 0.25) < 1e-8)
+assert.equal(swellHits().length, beforeAssist + 1)
+tick(lowerAt + 0.32)
+assert.equal(world.visual.prompt.lift, 0)
+assert.equal(swellHits().length, beforeAssist + 2)
+assert.equal(audio.dynamics, 0.7)
+
+// Earning a finish before the deadline reserves it until the wall arrives.
+await node('#retry').handlers.click()
+tick(lowerAt)
+tick(lowerAt + 0.2) // let the preceding unplayed raise expire through its ring grace
+const beforeEdge = swellHits().length
+trackedHands.left.y = 0.463 // 80% of the visible range
+tick(descendingPalm.until - 0.02)
+assert.ok(Math.abs(world.visual.prompt.lift - 0.2) < 1e-8)
+tick(descendingPalm.until + 0.04)
+assert.ok(Math.abs(world.visual.prompt.lift - 0.1) < 1e-8)
+assert.equal(swellHits().length, beforeEdge)
+tick(descendingPalm.until + 0.10)
+assert.equal(world.visual.prompt.lift, 0)
+assert.equal(swellHits().at(-1)[1], 'good')
+tick(descendingPalm.until + 0.9)
+assert.equal(swellHits().length, beforeEdge + 1, 'no second judgement on late expiry')
+delete trackedHands.left
 ringLive.clear()
 
 await node('#back').handlers.click()
@@ -539,6 +692,47 @@ assert.equal(pageHits.at(-1)[0].kind, 'cut')
 assert.equal(pageHits.at(-1)[1], 'good', 'a confirmed right fist can answer within one beat of the ending')
 ringLive.clear()
 console.log('Classical modes: point feedback, independent right-hand beat, right palm, cutoff and retry pass')
+
+await node('#retry').handlers.click()
+trackedHands.left = { x: 0.7, y: 0.6 }
+trackedHands.right = { x: 0.3, y: 0.6 }
+tick(swell.time)
+assert.match(node('#cue-hint').textContent, /建议右手/, 'Canon asks the left hand to keep time')
+gesture('beat', 'left', { dir: 'down' })
+trackedHands.left.y = 0.29
+tick(swell.time + 0.2)
+assert.equal(world.visual.prompt.lift, 0, 'the return of the left-hand beat cannot raise the wall')
+trackedHands.right.y = 0.4
+tick(swell.time + 1)
+assert.equal(world.visual.prompt.lift, 1, 'the other hand can still complete a swell')
+delete trackedHands.right
+
+await node('#retry').handlers.click()
+trackedHands.left.y = 0.6
+tick(swell.time)
+trackedHands.left.y = 0.5
+tick(swell.time + 0.8)
+assert.ok(world.visual.prompt.lift > 0 && world.visual.prompt.lift < 1)
+trackedHands.left.y = 0.4
+tick(swell.time + 1.6)
+assert.equal(world.visual.prompt.lift, 1, 'a slow left-hand raise still works when it is not beating')
+const nextSwell = canon.cues.find(cue => cue.kind === 'dynamics' && cue.direction === 'down')
+tick(nextSwell.time)
+assert.equal(world.visual.prompt.dir, 'down')
+assert.equal(world.visual.prompt.lift, 1)
+assert.equal(world.visual.prompt.progress, 0, 'the next cue gets its own baseline')
+trackedHands.left.y = 0.475
+tick(nextSwell.time + 0.1)
+trackedHands.left.y = 0.57
+tick(nextSwell.until - 0.3)
+assert.match(node('#cue-hint').textContent, /收束/, 'the upcoming cutoff is still announced')
+assert.equal(world.visual.prompt.kind, 'swell', 'the cutoff does not hide a gesture already in progress')
+tick(nextSwell.until - 0.18)
+assert.equal(world.visual.prompt.lift, 0)
+assert.equal(swellHits().at(-1)[1], 'perfect')
+tick(nextSwell.until - 0.15)
+assert.equal(world.visual.prompt.kind, 'cut', 'the cutoff takes over after the wall reaches its target')
+delete trackedHands.left
 
 node('#exit').handlers.click()
 await freeButton.handlers.click()

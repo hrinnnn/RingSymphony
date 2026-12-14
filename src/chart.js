@@ -49,9 +49,7 @@ export function buildChart(study = STUDIES[0]) {
   // falls. A conductor would gesture half a beat early, but a player tracking two hands has to
   // count two separate grids to do that; on the beat they can point and wave as one motion.
   for (const { part, bar } of study.entries) cues.push({ kind: "cue", hand: "left", part, time: at(bar, 0) })
-  // A swell is a multi-beat cue, like the ones the songs write: it stays open for the whole
-  // fade (three beats, the same duration setDynamics uses), so the single static arrow above
-  // the section is visible and keeps rising with the swell instead of flashing past in 0.4s.
+  // The player has three beats to move the wall to its target in a practice level.
   for (const { direction, bar, beat: inBar } of study.dynamics) {
     const time = at(bar, inBar)
     cues.push({ kind: "dynamics", hand: "both", direction, parts: "all", time, until: time + 3 * beat })
