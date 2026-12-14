@@ -1,10 +1,4 @@
-// The camera's face: a one-time offer, a framing preview, a header chip, and a way to get the
-// disagreement log out.
-//
-// Two surfaces because the player asks two different questions. At setup: "is my framing right?",
-// which cannot be answered without seeing yourself. During play: "did my hand just leave frame?",
-// where a preview is the wrong answer — this is a rhythm game, eyes are on the notes, and a
-// preview is ignored when things are fine and costs score when looked at.
+// The settings panel and the optional stage preview share one tracker and camera stream.
 export const CAMERA_PREF_KEY = "ringsymphony.camera.v1"
 
 const STATE_LABEL = {
@@ -15,39 +9,37 @@ const STATE_LABEL = {
   error: "摄像头 · 无法启动",
 }
 
-function readPref(storage) {
+function readPref(storage, key = CAMERA_PREF_KEY) {
   try {
-    return storage?.getItem(CAMERA_PREF_KEY) ?? null
+    return storage?.getItem(key) ?? null
   } catch {
     return null
   }
 }
 
-function writePref(storage, value) {
+function writePref(storage, value, key = CAMERA_PREF_KEY) {
   try {
-    storage?.setItem(CAMERA_PREF_KEY, value)
+    storage?.setItem(key, value)
   } catch {
     // Without storage the choice lasts for the session, as with roles and compensation.
   }
 }
 
-export function createCameraPanel({ tracker, log, chip, host, offer, freePreview, storage = globalThis.localStorage }) {
+export function createCameraPanel({ tracker, log, chip, host, offer, stage, storage = globalThis.localStorage }) {
   let open = false
-  let freeMode = false
-  const liveVideo = freePreview?.querySelector("video")
-  function renderFreePreview(status) {
-    if (!freePreview) return
-    const stream = freeMode && status.state === "on" ? tracker.video?.srcObject : null
-    if (liveVideo.srcObject !== (stream || null)) liveVideo.srcObject = stream || null
-    freePreview.hidden = !stream
-  }
+  let previewMode = null
   host.innerHTML = `
     <div class="panel-head"><h3>摄像头</h3><button type="button" class="panel-close" data-act="camera-close" aria-label="关闭摄像头设置">×</button></div>
     <div class="ring-calibration ring-camera">
       <strong>摄像头（可选）</strong>
-      <p>自由模式用摄像头定位光标，绕着乐手画一整圈即可选中。也可以按住同手指环按钮或用鼠标圈选。</p>
+      <p>摄像头可辅助关卡中的手势识别，也能在自由模式中控制光标。</p>
       <button type="button" data-act="camera-toggle">开启摄像头</button>
       <p class="ring-camera-status" aria-live="polite"></p>
+      <div class="preview-options" role="group" aria-label="演奏时显示手部预览">
+        <span>手部预览</span>
+        <label><input type="checkbox" name="preview-level">关卡模式</label>
+        <label><input type="checkbox" name="preview-free">自由模式</label>
+      </div>
       <div class="camera-preview" hidden>
         <div class="camera-frame"><canvas class="camera-overlay"></canvas></div>
         <p class="camera-hint">自由指挥起奏前，双手自然分开，左手放左边、右手放右边，静止约 2 秒以确认左右手并让光标回中。小幅移动即可圈选；容易碰到边缘时调大移动倍率。灰色光标表示跟丢并停在原处，恢复后松开按钮重试。</p>
@@ -83,6 +75,37 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
   const pointerValue = host.querySelector(".camera-pointer-value")
   const comparison = host.querySelector(".camera-compare")
   const comparisonToggle = host.querySelector(".camera-compare-toggle")
+  const stageSwitch = stage.querySelector("button")
+  const stageFrame = stage.querySelector(".camera-frame")
+  const stageVideo = stage.querySelector("video")
+  const stageOverlay = stage.querySelector(".camera-overlay")
+  const options = {
+    level: host.querySelector('[name="preview-level"]'),
+    free: host.querySelector('[name="preview-free"]'),
+  }
+  const previewKey = mode => `${CAMERA_PREF_KEY}.preview.${mode}`
+  function setPreview(mode, enabled) {
+    options[mode].checked = enabled
+    writePref(storage, enabled ? "on" : "off", previewKey(mode))
+    renderStage(tracker.status())
+  }
+  for (const [mode, option] of Object.entries(options)) {
+    const saved = readPref(storage, previewKey(mode))
+    option.checked = saved === null ? mode === "free" : saved === "on"
+    option.addEventListener("change", () => setPreview(mode, option.checked))
+  }
+  stageSwitch.addEventListener("click", () => setPreview(previewMode, !options[previewMode].checked))
+
+  // Only the display video is detached. Tracking continues even with both previews hidden.
+  function renderStage(status) {
+    const enabled = options[previewMode]?.checked ?? false
+    stage.hidden = !previewMode || open || status.state !== "on"
+    stageSwitch.setAttribute("aria-checked", String(enabled))
+    const stream = !stage.hidden && enabled ? tracker.video?.srcObject ?? null : null
+    if (stageVideo.srcObject !== stream) stageVideo.srcObject = stream
+    stageFrame.hidden = !stream
+  }
+
   pointerGain.addEventListener("input", () => {
     tracker.setPointerGain?.(Number(pointerGain.value))
     pointerValue.textContent = `${(tracker.pointerGain ?? 1.4).toFixed(1)}×`
@@ -90,7 +113,7 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
 
   function render() {
     const status = tracker.status()
-    renderFreePreview(status)
+    renderStage(status)
     pointerGain.value = String(tracker.pointerGain ?? 1.4)
     pointerValue.textContent = `${(tracker.pointerGain ?? 1.4).toFixed(1)}×`
     const count = (status.hands.left ? 1 : 0) + (status.hands.right ? 1 : 0)
@@ -197,24 +220,28 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
   const ROLE_TEXT = { right: "右手 RIGHT", left: "左手 LEFT" }
   const ROLE_COLOUR = { right: "#35e0ff", left: "#ffd98a" }
 
-  function drawOverlay() {
-    if (!overlay || !tracker.video) return
-    const frame = overlay.parentElement
-    const width = frame.clientWidth
-    const height = frame.clientHeight
+  function drawOverlay(canvas, boxes) {
+    const width = canvas.clientWidth
+    const height = canvas.clientHeight
     if (!width || !height) return
-    if (overlay.width !== width || overlay.height !== height) {
-      overlay.width = width
-      overlay.height = height
+    const density = Math.min(globalThis.devicePixelRatio || 1, 2)
+    const pixelsX = Math.round(width * density), pixelsY = Math.round(height * density)
+    if (canvas.width !== pixelsX || canvas.height !== pixelsY) {
+      canvas.width = pixelsX
+      canvas.height = pixelsY
     }
-    const context = overlay.getContext("2d")
+    const context = canvas.getContext("2d")
+    context.setTransform(pixelsX / width, 0, 0, pixelsY / height, 0, 0)
     context.clearRect(0, 0, width, height)
     const videoWidth = tracker.video.videoWidth || width
     const videoHeight = tracker.video.videoHeight || height
     const scale = Math.min(width / videoWidth, height / videoHeight)
     const imageWidth = videoWidth * scale, imageHeight = videoHeight * scale
     const offsetX = (width - imageWidth) / 2, offsetY = (height - imageHeight) / 2
-    for (const box of tracker.status().boxes ?? []) {
+    const tags = []
+    const inGame = canvas === stageOverlay
+    context.font = inGame ? "700 12px system-ui, sans-serif" : "600 11px system-ui, sans-serif"
+    for (const box of boxes) {
       // The video is mirrored by CSS for display while inference runs on unmirrored pixels, so the
       // box has to be mirrored here to land on the hand the player sees. Mirroring the pixels
       // instead would invert MediaPipe's handedness and cause the very bug this is meant to show.
@@ -227,25 +254,34 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
       context.lineWidth = 2
       context.setLineDash(box.inFrame ? [] : [4, 3])
       context.strokeRect(left, top, w, h)
-      const label = `${ROLE_TEXT[box.role] ?? box.role}${box.confidence ? ` ${Math.round(box.confidence * 100)}%` : ""}`
-      context.font = "600 11px system-ui, sans-serif"
-      const textWidth = context.measureText(label).width
-      const labelTop = Math.max(0, top - 16)
-      context.fillStyle = colour
-      context.fillRect(left, labelTop, textWidth + 8, 15)
+      const name = ROLE_TEXT[box.role] ?? box.role
+      const confidence = !inGame && box.confidence ? ` ${Math.round(box.confidence * 100)}%` : ""
+      const label = (inGame && width < 165 ? name.split(" ")[0] : name) + confidence
+      const size = context.measureText(label).width + 10
+      const x = Math.max(0, Math.min(width - size, left))
+      let y = Math.max(0, Math.min(height - 18, top - 18))
+      // Keep both labels legible when the hands cross or reach an edge.
+      const first = tags[0]
+      if (first && x < first.x + first.size && x + size > first.x && Math.abs(first.y - y) < 18) {
+        y = first.y + 36 <= height ? first.y + 18 : first.y - 18
+      }
+      tags.push({ x, y, size, colour, label })
+    }
+    for (const tag of tags) {
+      context.fillStyle = tag.colour
+      context.fillRect(tag.x, tag.y, tag.size, 18)
       context.fillStyle = "#05070f"
-      context.fillText(label, left + 4, labelTop + 11)
+      context.fillText(tag.label, tag.x + 5, tag.y + 13)
     }
   }
 
   // Driven on its own frame loop rather than from onStatus: boxes move every frame, while status
   // changes only when a hand appears or leaves.
-  let overlayFrame = 0
   function overlayLoop() {
-    if (tracker.status().state === "on" && !host.closest("[hidden]")) drawOverlay()
-    overlayFrame = requestAnimationFrame(overlayLoop)
+    const canvas = open && !preview.hidden ? overlay : !stageFrame.hidden ? stageOverlay : null
+    if (canvas && tracker.video) drawOverlay(canvas, tracker.status().boxes ?? [])
+    requestAnimationFrame(overlayLoop)
   }
-  overlayLoop()
 
   tracker.onStatus(render)
   // Verdicts happen on beats, which produce no status change, so the counts would otherwise sit
@@ -253,15 +289,15 @@ export function createCameraPanel({ tracker, log, chip, host, offer, freePreview
   setInterval(() => { if (!host.closest("[hidden]")) render() }, 500)
 
   setOpen(false)
+  overlayLoop()
   return {
     render,
-    get compareCursor() { return freeMode && comparisonToggle.checked },
+    get compareCursor() { return previewMode === "free" && comparisonToggle.checked },
     close: () => setOpen(false),
-    setFreeMode(value) {
-      if (freeMode === value) return
-      freeMode = value
-      comparison.hidden = !freeMode
-      renderFreePreview(tracker.status())
+    setMode(mode) {
+      previewMode = mode === "free" ? "free" : mode === "count-in" || mode === "playing" ? "level" : null
+      comparison.hidden = previewMode !== "free"
+      setOpen(false)
     },
     // Shown once, on the home screen, because a camera that is "recommended" but only reachable
     // through a panel is not discoverable. getUserMedia is never called before this is answered:

@@ -85,7 +85,7 @@ globalThis.__controller = {
   // inert stubs represent: a tracker that never has a verdict is the no-camera path.
   createCameraTracker: () => ({ verdict: () => null, hand: (hand) => trackedHands[hand] ?? null, framesFor: () => [], status: () => ({ state: 'off', fps: 0, hands: { left: false, right: false }, mismatch: false }), onStatus() {}, enable: async () => false, disable() {}, get pointerGain() { return 1.4 }, lassoPointer: hand => cameraVideo ? trackedHands[hand] : null, get video() { return cameraVideo }, get enabled() { return cameraEnabled }, get updatePointerCentering() { return updatePointerCentering } }),
   createCameraLog: () => ({ record() {}, entries: () => [], clear() {}, toJSON: () => '{}' }),
-  createCameraPanel: () => ({ render() {}, offerIfUnasked() {}, resume: async () => {}, get compareCursor() { return compareCursor } }),
+  createCameraPanel: () => ({ render() {}, setMode() {}, offerIfUnasked() {}, resume: async () => {}, get compareCursor() { return compareCursor } }),
   createGestureLog,
 }
 const names = Object.keys(globalThis.__controller).join(',')

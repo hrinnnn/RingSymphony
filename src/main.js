@@ -158,8 +158,6 @@ levelButton("♫", "var(--mint)", "自由指挥 · 萨蒂", "第一号吉诺佩�
 PIECES.forEach((piece) => levelButton("♪", "var(--gold, #e6c98a)", piece.title, piece.sub, piece.tag, () => beginPiece(piece)))
 
 function setMode(next) {
-  cameraPanel.close?.()
-  cameraPanel.setFreeMode?.(next === "free")
   pointFlash = null
   if (mode === "free" && next !== "free") {
     pointer = null
@@ -183,7 +181,7 @@ function setMode(next) {
   if (next !== "playing" && next !== "count-in") delete cueHintEl.dataset.handCue
   delete cueHintEl.dataset.swell
   document.body.dataset.mode = next
-  cameraPanel.setFreeMode?.(next === "free")
+  cameraPanel.setMode(next)
   refreshAimSize()
   if (next === "home") { statusEl.textContent = "选关"; world.resize() }
 }
@@ -951,7 +949,7 @@ const cameraPanel = createCameraPanel({
   chip: document.querySelector("#camera-btn"),
   host: document.querySelector("#camera-panel"),
   offer: document.querySelector("#camera-offer"),
-  freePreview: document.querySelector("#free-camera-preview"),
+  stage: document.querySelector("#stage-camera"),
 })
 // A stored "on" is honoured without asking again; anything else leaves getUserMedia uncalled.
 if (!captureHost) {
