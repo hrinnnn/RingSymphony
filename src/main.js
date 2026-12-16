@@ -49,6 +49,9 @@ const DIR_LABEL = { up: "上", down: "下", left: "左", right: "右" }
 const captureParams = new URLSearchParams(window.location?.search)
 const captureHost = captureParams.get("capture") === "1" && window.parent !== window ? window.parent : null
 const captureHands = captureHost && { left: captureParams.get("left"), right: captureParams.get("right") }
+const requestedTask = captureHost && captureParams.get("task")
+const task = ["right", "left", "both", "joy", "free"].includes(requestedTask) ? requestedTask : null
+const guidedLevel = task && task !== "free"
 const boundHands = captureHands && (captureHands.left || captureHands.right) && captureHands.left !== captureHands.right ? captureHands : null
 let capturedRun = null
 
@@ -100,6 +103,7 @@ const conductor = createConductor()
 let ending = false
 let freeReady = false
 let freePlaying = false
+let freeStep = 0
 let freeCenteredAt = null
 let freeCenterPromptAt = null
 // Mouse and keyboard selections are shared. A ring selection belongs to the hand that drew it.
@@ -153,12 +157,34 @@ function levelButton(icon, tone, title, detail, tag, onClick) {
   button.addEventListener("click", onClick)
   levelList.append(button)
 }
-STUDIES.forEach((study, i) => levelButton(["♪", "♩", "♬"][i], ["var(--pink)", "var(--sky)", "var(--butter)"][i], study.title, study.blurb, study.tag, () => begin(study)))
-levelButton("♫", "var(--mint)", "自由指挥 · 萨蒂", "第一号吉诺佩第 · 五声部室内乐<br>挥拍控制速度，点选乐手控制编排", "自由模式", beginFree)
-PIECES.forEach((piece) => levelButton("♪", "var(--gold, #e6c98a)", piece.title, piece.sub, piece.tag, () => beginPiece(piece)))
+if (task) {
+  const [title, detail] = {
+    right: ["右手打拍", "左手放松。箭头落到判定线时，用右手沿箭头方向挥一下。"],
+    left: ["左手点名与力度", "右手放松。看到「现在前指」时向前点一下。渐强时慢慢抬掌，渐弱时慢慢压掌。"],
+    both: ["双手配合", "右手跟箭头打拍，同时用左手点名、抬掌和压掌。错过一拍也请继续。"],
+    joy: ["换手与收束", "按左右轨道打拍，两侧同时有箭头就用双手。渐强时抬掌，看到「握拳 · 收束」时用右手握拳。"],
+    free: ["自由指挥", "先让长笛单独起奏，再让小提琴加入，最后只停长笛。可以点选乐手，完成或想结束时点「结束体验」。"],
+  }[task]
+  document.querySelector("#home h1").textContent = title
+  document.querySelector("#home .intro").textContent = detail
+  document.body.dataset.guided = task
+  const music = task === "joy" ? PIECES.find(p => p.id === "joy") : STUDIES[0]
+  levelButton("♫", "var(--mint)", task === "free" ? "自由指挥 · 萨蒂" : music.title,
+    task === "free" ? "进入舞台" : "点击开始 · 只用戒指操作", "", task === "free" ? beginFree :
+      task === "joy" ? () => beginPiece(music) : () => begin(music))
+} else {
+  STUDIES.forEach((study, i) => levelButton(["♪", "♩", "♬"][i], ["var(--pink)", "var(--sky)", "var(--butter)"][i], study.title, study.blurb, study.tag, () => begin(study)))
+  levelButton("♫", "var(--mint)", "自由指挥 · 萨蒂", "第一号吉诺佩第 · 五声部室内乐<br>挥拍控制速度，点选乐手控制编排", "自由模式", beginFree)
+  PIECES.forEach((piece) => levelButton("♪", "var(--gold, #e6c98a)", piece.title, piece.sub, piece.tag, () => beginPiece(piece)))
+}
 
 function setMode(next) {
   pointFlash = null
+  if (next === "home") {
+    window.clearTimeout?.(toastTimer)
+    toastEl.classList.toggle("show", false)
+    toastEl.textContent = ""
+  }
   if (mode === "free" && next !== "free") {
     pointer = null
     for (const hand of FREE_HANDS) {
@@ -176,7 +202,9 @@ function setMode(next) {
   playEl.hidden = next === "home"
   resultEl.hidden = next !== "result"
   hintEl.hidden = next === "home" || next === "result"
-  exitEl.hidden = next === "home"
+  exitEl.hidden = next === "home" || (task && next === "result")
+  exitEl.textContent = task === "free" ? "结束体验" : "返回"
+  delete cueHintEl.dataset.point
   if (conductEl && next !== "playing" && next !== "count-in") conductEl.hidden = true
   if (next !== "playing" && next !== "count-in") delete cueHintEl.dataset.handCue
   delete cueHintEl.dataset.swell
@@ -281,6 +309,8 @@ function sampleFreeCapture(force = false) {
 function scoreCue(cue, kind, delta, reason) {
   if (cue.result) return
   cue.result = kind
+  if (reason) cue.reason = reason
+  if (delta != null) cue.judgedDelta = delta
   counts[kind] += 1
   if (kind !== "miss" && delta !== undefined) {
     deltas.push(delta)
@@ -427,6 +457,7 @@ function followSwell(cue, at) {
   const swell = swellFor(cue)
   // Prefer the hand free of beats if both hands start on the same frame.
   for (const hand of swell.freeHand === "left" ? ["left", "right"] : ["right", "left"]) {
+    if (task === "left" && hand !== "left") continue
     if (swell.owner && swell.owner !== hand) continue
     const palm = camera.hand?.(hand)
     swell.measure(hand, palm, palm ? null : ring.input?.palmTravel?.(hand), at)
@@ -865,10 +896,15 @@ function onRing(event) {
   if (mode !== "playing" && mode !== "count-in") return
   const at = inputNow() - event.age
   capturedRun?.events.push({ ...event, at, receivedAtMs: performance.timeOrigin + performance.now() })
+  // Keep the other hand in the raw recording, but never let it solve a single-hand trial.
+  if (guidedLevel && (event.type === "button" || (["left", "right"].includes(task) && event.hand !== task))) return
   if (event.type === "button") return playRingButton(event, at)
   gestureLog.recordLatency(event, at)
   // A fist only scores at a written cutoff. It never interrupts the backing track.
-  if (event.type === "fist") return playCut(at, event.hand)
+  if (event.type === "fist") {
+    if (task !== "joy" || event.hand === "right") playCut(at, event.hand)
+    return
+  }
   if (event.type === "circle" && event.hand === "left") {
     const found = nearest(at, "left", "circle") ??
       (event.duration ? nearest(at - event.duration, "left", "circle") : null)
@@ -877,7 +913,7 @@ function onRing(event) {
   }
   if (event.type === "beat") {
     gestureLog.record({
-      at, fused: event.dir, ring: event.ringDir, ringReason: event.ringReason, camera: event.cameraDir,
+      at, hand: event.hand, fused: event.dir, ring: event.ringDir, ringReason: event.ringReason, camera: event.cameraDir,
       cameraReason: event.cameraReason, displacement: event.cameraDisplacement,
       angle: event.cameraAngle, margin: event.cameraMargin,
       source: event.directionSource, tier: event.tier,
@@ -1016,14 +1052,34 @@ function finish() {
   const percent = Math.round(((counts.perfect + counts.good * 0.5) / total) * 100)
   const stars = percent >= 90 ? 3 : percent >= 70 ? 2 : percent >= 40 ? 1 : 0
   accuracyEl.textContent = `${percent}%`
+  document.querySelector("#hit-rate").textContent = `${counts.perfect + counts.good}/${total}`
+  document.querySelector("#perfect-rate").textContent = `${Math.round(counts.perfect / total * 100)}%`
+  const achievement = document.querySelector("#achievement")
+  const goodLimit = ["dawn", "canon", "joy"].includes(lastStudy.id) ? 3 : 5
+  achievement.hidden = counts.miss > 0
+  achievement.textContent = counts.perfect === total ? "完美演出 · 全 Perfect"
+    : counts.good <= goodLimit ? "卓越演出 · 全命中" : "全命中"
+  const beats = cues.filter(cue => cue.kind === "beat")
+  const judged = beats.flatMap(cue => cue.hand === "both" ? Object.values(cue.hits ?? {}) : [cue])
+  const wrong = judged.filter(hit => hit.reason === "方向不符").length
+  const unclear = judged.filter(hit => hit.reason === "方向未识别").length
+  const offTime = judged.filter(hit => Math.abs(hit.delta) > PERFECT).length
+  const partial = beats.filter(cue => cue.hand === "both" && Object.keys(cue.hits ?? {}).length === 1).length
+  const review = document.querySelector("#beat-review")
+  review.hidden = !beats.length
+  review.textContent = `已命中挥拍　方向不符 ${wrong}　方向未识别 ${unclear}　超出 ±${PERFECT * 1000} ms ${offTime}` +
+    (partial ? `　双手只到一手 ${partial}` : "")
   countsEl.innerHTML = `<span class="perfect">Perfect ${counts.perfect}</span><span class="good">Good ${counts.good}</span><span class="miss">Miss ${counts.miss}</span>`
-  const swells = cues.filter(cue => cue.kind === "dynamics" && cue.result)
-  dynamicsResultsEl.hidden = !swells.length
-  dynamicsResultsEl.innerHTML = swells.map(cue =>
-    `<span class="${cue.result}">${cue.direction === "up" ? "渐强" : "渐弱"} · ${cue.result.toUpperCase()}</span>`).join("")
+  const gestures = cues.filter(cue => cue.kind !== "beat" && cue.result)
+  dynamicsResultsEl.hidden = !gestures.length
+  dynamicsResultsEl.innerHTML = gestures.map(cue => {
+    const label = cue.kind === "cue" ? `点名${PART_INFO[cue.part].name}` : cue.kind === "cut" ? "收束" :
+      cue.kind === "circle" ? "圈选" : cue.direction === "up" ? "渐强" : "渐弱"
+    return `<span class="${cue.result}">${label} · ${cue.result.toUpperCase()}</span>`
+  }).join("")
   timingSummary()
   showGestureReport()
-  autoCompensate()
+  if (!task) autoCompensate()
   starsEl.innerHTML = [0, 1, 2].map((i) => `<i class="${i < stars ? "lit" : ""}">★</i>`).join("")
   setMode("result")
   statusEl.textContent = "结果"
@@ -1050,8 +1106,9 @@ function worstTransitions(summary) {
 function showGestureReport() {
   const summary = gestureLog.summary()
   if (!reportEl) return
-  if (!summary.matched && !Object.keys(summary.latency).length) {
-    reportEl.innerHTML = '<p class="report-empty">这一关没有可对照的击拍</p>'
+  reportEl.hidden = !summary.strokes && !Object.keys(summary.latency).length && !levelRingHands.size
+  if (reportEl.hidden) {
+    reportEl.innerHTML = ""
     return
   }
   const pct = (part) => part.answered ? Math.round((part.right / part.answered) * 100) + "%" : "—"
@@ -1068,15 +1125,28 @@ function showGestureReport() {
   const worst = Object.entries(summary.confusion)
     .flatMap(([want, got]) => Object.entries(got).filter(([g, n]) => g !== want && n).map(([g, n]) => ({ want, got: g, n })))
     .sort((a, b) => b.n - a.n).slice(0, 3)
+  const hands = Object.entries(summary.byHand).map(([hand, row]) => {
+    if (!row.cues && !row.extra && !row.outside) return ""
+    const side = hand === "left" ? "左手" : "右手"
+    if (!levelRingHands.has(hand) && !row.matched && !row.outside) return `<p>${side}未接入指环</p>`
+    if (!row.cues) return `<p>${side}无打拍任务，另收到 ${row.outside} 次挥拍事件</p>`
+    const breakdown = Object.entries(row.directions).filter(([, d]) => d.total)
+      .map(([dir, d]) => `${DIR_LABEL[dir]} ${d.ringCorrect}/${d.total}`).join("　")
+    return `<p><b>${side}</b>　配对 ${row.matched}/${row.cues}　方向相符 ${row.correct}　错向 ${row.wrong}　未识别方向 ${row.unclear}　未检出 ${row.missing}　重复 ${row.extra}　窗外 ${row.outside}　偏早 ${row.early}　偏晚 ${row.late}</p>
+      <p>指环方向符合谱面 / 目标数　${breakdown}</p>`
+  }).join("")
   reportEl.innerHTML = `
+    <details><summary>${summary.cues ? `指环与谱面对照　${summary.matched}/${summary.cues} 拍` : "动作记录与延迟"}</summary>
+    ${hands}
+    ${summary.cues ? `<p>每手每拍取最近一次，双手重音分开计数。未检出包括未出手、断流和漏检。下列百分比只统计有方向的回答。</p>
     <div class="report-row">${line("戒指方向", summary.ring)}${line("摄像头", summary.camera)}${line("最终采用", summary.fused)}</div>
-    <div class="report-row"><span><b>时间</b> ${timingText}</span><span><b>击拍</b> ${summary.matched}/${summary.cues}</span></div>
+    <div class="report-row"><span><b>时间</b> ${timingText}</span></div>` : "<p>本项只统计点名与力度。连续抬压掌可直接完成力度任务。</p>"}
     ${latencyText ? `<div class="report-row" aria-label="戒指延迟中位数">${latencyText}</div>` : ""}
     ${worst.length ? `<p class="report-confusion">常见误判：${worst.map((w) => `${DIR_LABEL[w.want]}→${DIR_LABEL[w.got]} ${w.n} 次`).join(" · ")}</p>` : ""}
     ${worstTransitions(summary)}
     ${Object.keys(summary.ringSilence).length ? `<p class="report-confusion">戒指未作答：${Object.entries(summary.ringSilence).map(([k, n]) => `${k} ${n}`).join(" · ")}</p>` : ""}
     ${Object.keys(summary.cameraSilence).length ? `<p class="report-confusion">摄像头未作答：${Object.entries(summary.cameraSilence).map(([k, n]) => `${k} ${n}`).join(" · ")}</p>` : ""}
-    <button type="button" id="export-gestures" class="candy plain">导出本关记录</button>`
+    <button type="button" id="export-gestures" class="candy plain">导出本关记录</button></details>`
   // The stub DOM in the controller tests has no element-level querySelector; the report is a
   // diagnostic, so it degrades to not binding rather than taking the level down with it.
   const exportButton = reportEl.querySelector?.("#export-gestures")
@@ -1092,6 +1162,39 @@ function showGestureReport() {
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   })
+}
+
+const levelRingHands = new Set()
+let hintKey = ""
+function updateLevelHints(left, right) {
+  if (left) levelRingHands.add("left")
+  if (right) levelRingHands.add("right")
+  const key = `${left}/${right}`
+  if (key === hintKey) return
+  hintKey = key
+  const hints = []
+  if (cues.some(cue => cue.kind === "beat")) {
+    hints.push(right ? "右手指环 · 按箭头挥拍" : "方向键或右侧滑动 · 右手打拍")
+    if (chart.entries) hints.push(left ? "左手指环 · 按箭头挥拍" : "I / J / K / L · 左手打拍")
+  }
+  if (cues.some(cue => cue.kind === "cue")) hints.push(left ? "左手前指 · 点名" : "点击乐手 · 点名")
+  if (cues.some(cue => cue.kind === "dynamics")) {
+    hints.push(`渐强 / 渐弱 · ${left ? "左手抬压掌" : "左手 E / D"} · ${right ? "右手抬压掌" : "右手 R / V"}`)
+  }
+  if (chart.entries) hints.push(left || right ? "握拳 · 收束" : "G · 收束")
+  if (guidedLevel) {
+    const required = ["left", "right"].includes(task) ? [task] : ["left", "right"]
+    const missing = required.filter(hand => !ring.input.live(hand))
+    hintEl.textContent = missing.length ? "戒指断流，请检查连接后重试" :
+      { left: "左手前指点名 · 抬掌渐强 · 压掌渐弱", right: "右手沿箭头挥拍 · 左手放松",
+        both: "右手挥拍 · 左手前指点名、抬掌渐强、压掌渐弱", joy: "左右手跟随各自轨道 · 曲末右手握拳" }[task]
+  } else hintEl.innerHTML = hints.map(text => `<span>${text}</span>`).join("")
+}
+
+function startLevelHints() {
+  levelRingHands.clear()
+  hintKey = ""
+  updateLevelHints(ring.input.live("left"), ring.input.live("right"))
 }
 
 async function begin(study = lastStudy) {
@@ -1123,6 +1226,8 @@ async function begin(study = lastStudy) {
   world.reset()
   lane.reset()
   chart = buildChart(study)
+  if (task === "right") chart.cues = chart.cues.filter(cue => cue.kind === "beat")
+  if (task === "left") chart.cues = chart.cues.filter(cue => cue.kind !== "beat")
   cues = chart.cues.map((cue) => ({ ...cue, result: null }))
   gestureLog.begin(study, cues)
   counts = { perfect: 0, good: 0, miss: 0 }
@@ -1136,11 +1241,7 @@ async function begin(study = lastStudy) {
   progressEl.style.width = "0%"
   setMode("count-in")
   statusEl.textContent = "预备"
-  hintEl.innerHTML = [
-    manual("right") ? "<span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> 或右半屏滑动 · 打拍（右手戒指未连接）</span>" : "<span>右手戒指 · 按箭头方向和节拍挥动</span>",
-    manual("left") ? "<span>点击乐手 · 声部进入</span>" : "<span>左手前指 · 声部进入</span>",
-    "<span>任一手抬压掌 · 渐强 / 渐弱 · 左手 E/D · 右手 R/V</span>",
-  ].join("")
+  startLevelHints()
   world.setLevelHands(true)
   world.resize()
   lane.resize()
@@ -1178,7 +1279,7 @@ async function beginPiece(piece) {
   progressEl.style.width = "0%"
   setMode("count-in")
   statusEl.textContent = "预备"
-  hintEl.innerHTML = "<span>方向键打拍 · I/J/K/L 左手</span><span>E/D 左手抬压 · R/V 右手抬压</span><span>左手戒指或鼠标画圈 · 任一手握拳或 G 收束</span>"
+  startLevelHints()
   world.setLevelHands(true)
   world.resize()
   lane.resize()
@@ -1197,6 +1298,7 @@ async function beginPiece(piece) {
 
 async function beginFree() {
   if (!captureCanStart()) return
+  freeStep = 0
   stopLevel()
   resetHandInput()
   mouseX = null
@@ -1446,6 +1548,8 @@ function freeLoop() {
     if (!editing) for (const part of sharedSelection) previewSelection.add(part)
   }
   const run = freeMix()
+  const open = run?.open ?? waitingParts
+  const pending = run?.pending ?? emptyParts
   const beats = freePlaying ? Math.max(0, transportBeats()) : 0
   const bar = Math.min(FREE_BARS, Math.floor(beats / FREE_METER) + 1)
   progressEl.style.width = `${Math.min(100, beats / FREE_SCORE.endBeat * 100)}%`
@@ -1470,12 +1574,30 @@ function freeLoop() {
         : ""
     if (positionHint) hint = [hint, positionHint].filter(Boolean).join(" · ")
   }
-  if (centering || (freeReady && !freePlaying && freeCenteredAt !== null)) cueHintEl.dataset.handCue = ""
+  if (freeReady && !centering && !ending && !FREE_HANDS.some(hand => ringLassos[hand])) {
+    if (task === "free") {
+      const goals = [["flute"], ["flute", "violin"], ["violin"]]
+      const goal = goals[freeStep]
+      if (freePlaying && goal && !pending.size && open.size === goal.length && goal.every(part => open.has(part))) {
+        freeStep++
+        recordFreeAction("task-step", { step: freeStep, parts: [...open] })
+      }
+      const next = ["只选长笛，前指或按 F 起奏", "选小提琴，前指或按 F 加入", "重新选长笛，握拳或按 G 停止", "已完成 · 点击「结束体验」"][freeStep]
+      const extra = [...open].filter(part => !goals[freeStep]?.includes(part))
+      hint = freeStep < 3 && extra.length ? `只选${names(extra)}，握拳或按 G 停止` : next
+      if (freeStep === 1 && !open.has("flute")) hint = "重新选长笛，前指或按 F 加入"
+      if (freeStep === 2 && !open.has("violin")) hint = "重新选小提琴，前指或按 F 加入"
+      if (pending.size) hint = "等待下一拍加入"
+      const state = `已起奏 · ${open.size ? names([...open]) : "无"}　｜　${selectedHint || "当前未选中"}　｜　可点击乐手切换选择`
+      if (hintEl.textContent !== state) hintEl.textContent = state
+    } else if (freePlaying && !selectedHint && open.size) {
+      hint = "当前未选中 · 要停止某个声部，请重新点选后按 G，或对准乐手握拳"
+    }
+  }
+  if (centering || (freeReady && !freePlaying && freeCenteredAt !== null) || task === "free") cueHintEl.dataset.handCue = ""
   else delete cueHintEl.dataset.handCue
   if (cueHintEl.textContent !== hint) cueHintEl.textContent = hint
   const levels = partLevels?.() || {}
-  const open = run?.open ?? waitingParts
-  const pending = run?.pending ?? emptyParts
   const view = Object.fromEntries(PARTS.map((part) => {
     const plan = pending.get(part)
     const solo = run?.solo === part
@@ -1511,7 +1633,7 @@ function loop() {
     return
   }
   const now = Math.max(0, songSeconds())
-  const warn = chart.meter * chart.beat * 2
+  const warn = Math.min(2, chart.beat * 2)
   if (mode === "count-in" && now >= chart.countIn) {
     mode = "playing"
     statusEl.textContent = "演奏"
@@ -1534,21 +1656,28 @@ function loop() {
     const at = cue.kind === "cut" || cue.kind === "dynamics" ? inputAt : now
     return cue === activeSwell || at <= (cue.until ?? cue.time + GOOD)
   })
-  const leftRing = !manual("left")
-  const rightRing = !manual("right")
+  const leftRing = ring.input.live("left")
+  const rightRing = ring.input.live("right")
+  updateLevelHints(leftRing, rightRing)
+  delete cueHintEl.dataset.point
   let hint
   let handCue = false
   const gestureLead = (cue) => cue.kind === "cut" ? chart.beat * 2 : cue.kind === "dynamics" ? chart.beat * 1.25 : warn
   if (now < chart.countIn) hint = `预备 · ${chart.meter - Math.min(chart.meter - 1, Math.floor(now / chart.beat))}`
   else if (nextGesture && nextGesture.time - now < gestureLead(nextGesture)) {
     handCue = nextGesture.kind === "cue" || nextGesture.kind === "dynamics" || nextGesture.kind === "circle" || nextGesture.kind === "cut"
-    if (nextGesture.kind === "cue") hint = `指向${PART_INFO[nextGesture.part].name}`
+    if (nextGesture.kind === "cue") {
+      const ready = inputAt < nextGesture.time - PERFECT
+      const name = PART_INFO[nextGesture.part].name
+      cueHintEl.dataset.point = ready ? "prepare" : "go"
+      hint = ready ? `准备点名 · ${name}` : `${leftRing ? "现在前指" : "现在点击"} · ${name}`
+    }
     else if (nextGesture.kind === "circle") {
       const action = leftRing ? "左手画一整圈" : "鼠标画圈"
       const prepare = now - settings.latency < nextGesture.time - 0.15
       hint = `${prepare ? "准备 · " : ""}${action} · ${names(nextGesture.parts)}`
     } else if (nextGesture.kind === "cut") {
-      const action = leftRing || rightRing ? "握拳 · 收束" : "按 G · 收束"
+      const action = task === "joy" ? "右手握拳 · 收束" : leftRing || rightRing ? "握拳 · 收束" : "按 G · 收束"
       hint = inputAt < nextGesture.time - cutoffLead() ? `准备 · ${action}` : action
     }
     else {
@@ -1558,6 +1687,7 @@ function loop() {
       hint = nextGesture === activeSwell ? `${action} · ${owner ? "" : "建议"}${side}` : `准备 · ${side}${action}`
     }
   } else if (chart.musicEnd !== undefined && now >= chart.musicEnd) hint = "收束 · 结算中"
+  else if (task === "left") hint = "左手放松，等待点名或力度提示"
   else hint = rightRing ? "箭头落到判定线时，按箭头的方向打拍" : "箭头落到判定线时，按同方向打拍"
   if (handCue) cueHintEl.dataset.handCue = ""
   else delete cueHintEl.dataset.handCue
@@ -1582,7 +1712,7 @@ function loop() {
     cue.openUntil = openUntil
     if (!cue.result && now > openUntil && !swellStates.get(cue)?.finishing) {
       const single = cue.hits?.left || cue.hits?.right
-      if (single) scoreCue(cue, "good", single.delta, single.reason)
+      if (single) scoreCue(cue, "good", single.delta, single.reason ?? "仅单手命中")
       else scoreCue(cue, "miss")
     }
   }
@@ -1653,7 +1783,7 @@ function loop() {
 }
 
 // In the levels, a hand that has a streaming ring is driven by the ring only; keyboard and mouse take over otherwise.
-const manual = (hand) => mode === "free" || !ring?.input?.live?.(hand)
+const manual = (hand) => mode === "free" || (!guidedLevel && !ring?.input?.live?.(hand))
 
 let mouseX = null
 function aimedSection(hand = "left") {
@@ -1708,6 +1838,7 @@ function conductLine(now) {
 }
 
 window.addEventListener("keydown", (event) => {
+  if (guidedLevel) return
   if (document.querySelector(".ring-rerecord")?.open) return
   if (event.repeat) return
   const beat = { ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up" }[event.key]

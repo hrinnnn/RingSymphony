@@ -84,7 +84,7 @@ def gameplay_for(record, origins, aliases):
 def session_for(record, frames, aliases):
     streams, origins = streams_for(record, frames, aliases)
     result = {key: record[key] for key in ("kind", "durationMs", "finishReason")}
-    for key in ("playerId", "wearNote", "dominantHand", "preflight", "forcedHealth", "quality"):
+    for key in ("playerId", "wearNote", "dominantHand", "preflight", "forcedHealth", "quality", "studyId", "task"):
         if key in record:
             result[key] = record[key]
     result["streams"] = streams

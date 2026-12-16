@@ -1,3 +1,5 @@
+import { PERFECT } from "../judge.js"
+
 // Scores what each sensor said against what the chart actually asked for.
 //
 // This exists because of a gap phase1-baseline.md is blunt about: the repo has no labelled dataset
@@ -22,20 +24,29 @@ export function createGestureLog() {
   let strokes = []
   let latencyEvents = []
   let level = null
-  let previousWant = null
+  let gestures = []
+  const winners = new Map()
   // Which classifier produced this session's strokes. Set from the first stroke that reports one,
   // since the mode cannot change mid-level (switching it resets gesture state).
   let mode = null
 
   return {
-    // Called at level start. The chart's cues are the ground truth for everything that follows.
     begin(study, cues) {
       level = { title: study?.title ?? "?", bpm: study?.bpm ?? null, meter: study?.meter ?? null, startedAt: new Date().toISOString() }
       strokes = []
       latencyEvents = []
-      previousWant = null
+      winners.clear()
       mode = null
-      this.cues = cues.filter((cue) => cue.hand === "right" && cue.kind === "beat").map((cue) => ({ time: cue.time, direction: cue.direction }))
+      this.cues = []
+      gestures = cues.filter(cue => cue.kind !== "beat")
+      const previous = {}
+      for (const [index, cue] of cues.entries()) {
+        if (cue.kind !== "beat") continue
+        for (const hand of cue.hand === "both" ? ["left", "right"] : [cue.hand]) {
+          this.cues.push({ index, hand, time: cue.time, direction: cue.direction, from: previous[hand] ?? null })
+          previous[hand] = cue.direction
+        }
+      }
     },
 
     cues: [],
@@ -45,24 +56,25 @@ export function createGestureLog() {
       latencyEvents.push({ type, hand, at: Number(at.toFixed(3)), detectionDelayMs, transportAgeMs })
     },
 
-    // Called for every right-hand beat that reached the game, whether or not it scored. `at` is on
+    // Called for every beat that reached the game, whether or not it scored. `at` is on
     // the song clock, the same clock the cues use.
-    record({ at, fused, ring, ringReason, camera, cameraReason, displacement, angle, margin, source, tier, yaw, vertical, mode: modeName, peakSpeed, timing }) {
+    record({ at, hand = "right", fused, ring, ringReason, camera, cameraReason, displacement, angle, margin, source, tier, yaw, vertical, mode: modeName, peakSpeed, timing }) {
       if (!level) return
       if (mode === null && modeName) mode = modeName
-      // The nearest unused cue, by time alone. Deliberately not by direction: matching on
-      // direction would quietly discard every misread, which is the thing being measured.
+      // Compete only for the nearest same-hand slot. A return beside an occupied
+      // beat must never fill an adjacent missed beat. Direction cannot break ties.
       let best = null
       for (const cue of this.cues) {
+        if (cue.hand !== hand) continue
         const gap = Math.abs(at - cue.time)
         if (gap <= MATCH_WINDOW && (!best || gap < best.gap)) best = { cue, gap }
       }
-      const from = previousWant
-      if (best) previousWant = best.cue.direction
-      strokes.push({
+      const stroke = {
+        hand,
         at: Number(at.toFixed(3)),
-        want: best?.cue.direction ?? null,
-        offset: best ? Number((at - best.cue.time).toFixed(3)) : null,
+        cueIndex: best?.cue.index ?? null,
+        match: best ? "extra" : "outside",
+        want: null, from: null, offset: null,
         fused: fused ?? null,
         ring: ring ?? null,
         ringReason: ringReason ?? null,
@@ -71,10 +83,6 @@ export function createGestureLog() {
         displacement: displacement == null ? null : Number(displacement.toFixed(3)),
         angle: angle ?? null,
         margin: margin ?? null,
-        // What the chart asked for on the PREVIOUS beat. A conductor shapes each stroke from where
-        // the last one left their hand, so "up after left" and "up after up" are different
-        // motions, and only the pairing makes that visible.
-        from,
         source: source ?? null,
         tier: tier ?? null,
         // The absolute classifier's two measurements, rounded to the precision that is meaningful
@@ -87,7 +95,15 @@ export function createGestureLog() {
         vertical: vertical == null ? null : Number(vertical.toFixed(3)),
         peakSpeed: peakSpeed == null ? null : Number(peakSpeed.toFixed(2)),
         ...(timing && { timing: { ...timing } }),
-      })
+      }
+      strokes.push(stroke)
+      if (!best) return
+      const { cue, gap } = best
+      const prior = winners.get(cue)
+      if (prior && prior.gap <= gap + 1e-9) return
+      if (prior) Object.assign(prior.stroke, { match: "extra", want: null, from: null, offset: null })
+      Object.assign(stroke, { match: "matched", want: cue.direction, from: cue.from, offset: Number((at - cue.time).toFixed(3)) })
+      winners.set(cue, { gap, stroke })
     },
 
     strokes: () => strokes.map((stroke) => ({ ...stroke })),
@@ -97,7 +113,38 @@ export function createGestureLog() {
     // alongside — a sensor that answers twice and is right both times is not more accurate than
     // one that answers forty times and is right thirty-five.
     summary() {
-      const matched = strokes.filter((stroke) => stroke.want)
+      const matched = strokes.filter(stroke => stroke.match === "matched")
+      const byHand = {}
+      for (const hand of ["left", "right"]) {
+        const targets = this.cues.filter(cue => cue.hand === hand)
+        const hits = matched.filter(stroke => stroke.hand === hand)
+        const directions = Object.fromEntries(DIRECTIONS.map(dir => {
+          const group = hits.filter(hit => hit.want === dir)
+          const total = targets.filter(cue => cue.direction === dir).length
+          return [dir, { total, matched: group.length, correct: group.filter(hit => hit.fused === dir).length,
+            ringCorrect: group.filter(hit => hit.ring === dir).length }]
+        }))
+        byHand[hand] = {
+          directions,
+          cues: targets.length, matched: hits.length, missing: targets.length - hits.length,
+          correct: hits.filter(s => s.fused === s.want).length,
+          wrong: hits.filter(s => s.fused && s.fused !== s.want).length,
+          unclear: hits.filter(s => !s.fused).length,
+          early: hits.filter(s => s.offset < -PERFECT).length,
+          late: hits.filter(s => s.offset > PERFECT).length,
+          extra: strokes.filter(s => s.hand === hand && s.match === "extra").length,
+          outside: strokes.filter(s => s.hand === hand && s.match === "outside").length,
+        }
+      }
+      // Swells can be completed by continuous motion without a discrete palm event.
+      // Report chart outcomes separately from the detector's event matches.
+      const outcomes = {}
+      for (const cue of gestures) {
+        const key = cue.kind === "dynamics" ? cue.direction === "up" ? "crescendo" : "decrescendo" : cue.kind
+        const row = outcomes[key] ??= { total: 0, perfect: 0, good: 0, miss: 0 }
+        row.total++
+        if (cue.result) row[cue.result]++
+      }
       const latencyMedian = values => {
         const sorted = [...values].sort((a, b) => a - b)
         return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2
@@ -224,7 +271,10 @@ export function createGestureLog() {
         strokes: strokes.length,
         matched: matched.length,
         unmatched: strokes.length - matched.length,
-        missedCues: this.cues.length - new Set(matched.map((stroke) => stroke.want && Math.round(stroke.at * 1000))).size,
+        missedCues: this.cues.length - matched.length,
+        byHand,
+        outcomes,
+        missing: this.cues.filter(cue => !winners.has(cue)),
         ring: score("ring"),
         camera: score("camera"),
         fused: score("fused"),
@@ -250,7 +300,7 @@ export function createGestureLog() {
         // Stated with the data, not just in the docs: every conclusion drawn from this assumes the
         // player conducted what the chart asked for. A fumbled run looks exactly like a sensor
         // failure here, and only the player knows which it was.
-        assumption: "每个击拍按谱面要求的方向完成。若演奏时动作本身出错，本记录无法区分是传感器误判还是动作失误。",
+        assumption: "按同手最近谱面拍点配对，双手拍各算一次。同一目标只保留时间最接近的一次。方向一致率无法区分传感器误判和动作失误。",
         summary: this.summary(),
         latencyEvents,
         strokes,

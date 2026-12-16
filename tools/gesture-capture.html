@@ -24,6 +24,21 @@
       #game-panel[hidden] { display: none; }
       .game-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 8px 16px; border-bottom: 1px solid #4c463c; }
       #game-frame { flex: 1; width: 100%; border: 0; }
+      #study:not([hidden]) { position: fixed; inset: 0; overflow: auto; display: grid; justify-items: center; background: radial-gradient(ellipse at top, #233446, #10141c 75%); }
+      #study > div { width: min(92vw, 620px); margin: auto; padding: 30px 0; text-align: center; }
+      #study-title { font-size: clamp(26px, 4vw, 40px); margin: 16px 0; }
+      #study-step, #study-title[data-active="true"] { color: #ffda8d; }
+      #study progress { accent-color: #edcf93; margin: 24px 0; }
+      #study progress[hidden] { display: none; }
+      #study button { padding: 10px 24px; margin: 8px; }
+      #study-exit, #close-game { background: transparent; color: #d2c6ad; }
+      #feedback { text-align: left; }
+      #feedback textarea { font: inherit; width: 100%; box-sizing: border-box; background: #11151d; padding: 8px; margin: 4px 0 12px; }
+      .rating { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 4px 0 16px; }
+      .rating label { width: auto; cursor: pointer; padding: 4px; }
+      #game-panel[data-guided] #save-game, #game-panel[data-guided] #game-button-status { display: none; }
+      #game-panel[data-guided] .game-bar { color: #f7dfb2; }
+      #next-task { margin-left: auto; }
       #save-game:empty { display: none; }
       fieldset { margin: 12px 0; border: 1px solid #4c463c; }
       [data-health="red"] { color: #ffa599; }
@@ -61,6 +76,7 @@
       <label>佩戴者 ID <input id="player-id" type="text" required maxlength="64" placeholder="例如 P01"></label>
       <label>佩戴姿态 / 备注 <input id="wear-note" type="text" maxlength="240" placeholder="例如食指常规 / 旋转 90 度"></label>
       <label>惯用手 <select id="dominant-hand"><option value="">未填</option><option value="right">右手</option><option value="left">左手</option><option value="both">双手</option></select></label>
+      <p><button type="button" id="start-study" disabled>开始用户测试</button>　双戒指 · 自然手势、关卡、自由指挥和反馈</p>
       <label>本组动作 <select id="exercise"></select></label>
       <div id="metronome-controls" hidden>
         <label>动作手 <select id="timed-hand"><option value="right">右手</option><option value="left">左手</option></select></label>
@@ -88,6 +104,25 @@
       <p>支持关卡和自由指挥录制。保存选定戒指的原始 IMU、按钮与游戏事件；自由指挥还记录双手光标、圈选结果和声部状态。结束演奏或返回时自动保存，请等「已保存」后关闭页面。单戒指游玩时，另一只手可用键盘或鼠标。</p>
       <button id="open-game" type="button" disabled>打开游戏并录制</button>
     </section>
+    <div id="study" hidden>
+      <div>
+        <p id="study-step"></p>
+        <h2 id="study-title" aria-live="polite"></h2>
+        <p id="study-detail"></p>
+        <progress id="study-progress" max="1" value="0" hidden></progress>
+        <form id="feedback" hidden>
+          <div id="ratings"></div>
+          <label>哪次操作和你的预期不同？当时想做什么，实际发生了什么？
+            <textarea name="incident" rows="2" maxlength="600" placeholder="选填"></textarea></label>
+          <label>如果你来设计，会用什么动作表达哪种意图？为什么？
+            <textarea name="alternative" rows="2" maxlength="600" placeholder="选填"></textarea></label>
+          <button type="submit">提交反馈</button>
+        </form>
+        <button id="study-action" type="button">开始</button>
+        <button id="study-save" type="button" hidden>重试保存</button>
+        <button id="study-exit" type="button">退出测试</button>
+      </div>
+    </div>
     <div id="game-panel" hidden>
       <div class="game-bar">
         <button id="close-game" type="button">返回采集</button>
@@ -95,6 +130,7 @@
         <span id="game-button-status" role="status" hidden></span>
         <span id="save-game" role="status"></span>
         <button id="retry-game-save" type="button" hidden>重试保存</button>
+        <button id="next-task" type="button" hidden>下一项</button>
       </div>
     </div>
     <script type="module" src="./gesture-capture.js"></script>

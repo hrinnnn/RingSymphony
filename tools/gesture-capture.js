@@ -90,6 +90,19 @@ let audio
 const scheduledTones = new Set()
 let healthPassed = false
 
+const studyPanel = byId("study")
+const studyTitle = byId("study-title")
+const studyDetail = byId("study-detail")
+const studyAction = byId("study-action")
+const studyProgress = byId("study-progress")
+const nextTask = byId("next-task")
+const feedback = byId("feedback")
+const tasks = ["intents", "right", "left", "both", "joy", "free", "feedback"]
+const intents = ["给乐团一个节拍", "让小提琴开始演奏", "让声音逐渐变强", "让声音逐渐变弱",
+  "一起选中长笛和小提琴", "让全团同时停下"]
+const natural = { id: "natural-intents", count: intents.length * 2, hand: "both", action: 4000 }
+let study = null
+
 for (const [i, item] of exercises.entries()) exercise.add(new Option(item.label, i))
 try {
   const savedScope = localStorage.getItem(SCOPE_KEY)
@@ -222,7 +235,7 @@ function renderDevices(now) {
       jitter ||= Boolean(goodStream && !smooth)
     }
   }
-  const locked = Boolean(recording || pending.length || frame)
+  const locked = Boolean(recording || pending.length || frame || study)
   for (const control of [left, right, exercise, scope, playerId, wearNote, dominantHand, forceHealth, checkStill, bpm]) control.disabled = locked
   timedHand.disabled = locked || scope.value !== "both"
   rerecord.disabled = locked || !storageReady || !lastGroup
@@ -235,6 +248,7 @@ function renderDevices(now) {
     : "等待已选戒指完成采样和静置检查。"
   start.disabled = !ready || !allowsExercise(exercises[exercise.selectedIndex])
   openGame.disabled = !ready
+  byId("start-study").disabled = !ready || scope.value !== "both"
   if (phase.dataset.action === undefined) phase.textContent = start.disabled ? "等待选定戒指就绪" : "可以开始采集"
   return live
 }
@@ -311,6 +325,7 @@ function beginRecording(kind, hands, at = nowMs(), id = crypto.randomUUID()) {
   const preflight = Object.fromEntries(Object.entries(hands).map(([address, hand]) =>
     [hand, devices.get(address)?.health.status(nowMs()) ?? null]))
   recording = { version: 1, kind, id, startedAt: new Date(at).toISOString(), startAtMs: at, hands, frames: [], buttons: [],
+    ...(study && { studyId: study.id, task: tasks[study.index] }),
     playerId: playerId.value.trim(), wearNote: wearNote.value.trim(), dominantHand: dominantHand.value || null,
     preflight, forcedHealth: !healthPassed && forceHealth.checked }
   return recording
@@ -347,12 +362,27 @@ function finish(reason, game) {
     gameStatus.textContent = qualitySummary
   }
   pending.push({ ...completed, durationMs, finishReason: reason, quality: stats })
+  if (study && frame && (reason !== "complete" || !game || completed.task === "free")) unloadGame()
   void savePending()
 }
 
 function showSaveStatus(text, failed = false) {
   result.textContent = gameSave.textContent = text
   retry.hidden = retryGame.hidden = !failed
+  if (study) {
+    byId("study-save").hidden = !failed
+    byId("study-exit").disabled = pending.length > 0
+    if (pending.length) {
+      const notice = failed ? "保存失败，记录还在页面内，请重试保存" : "正在保存…"
+      if (frame) gameStatus.textContent = notice
+      else {
+        studyPanel.hidden = false
+        studyDetail.textContent = notice
+        studyProgress.hidden = true
+        studyAction.hidden = true
+      }
+    }
+  }
 }
 
 async function savePending() {
@@ -373,6 +403,11 @@ async function savePending() {
       }
       const { saved, completedGroup } = await response.json()
       pending.shift()
+      if (data.studyId) {
+        showSaveStatus(`已保存 ${saved}`)
+        if (study?.id === data.studyId) afterStudySave(data)
+        continue
+      }
       let detail = `${data.frames.length} 帧`
       if (data.kind === "group") {
         const captureHands = Object.values(data.hands)
@@ -470,11 +505,12 @@ function tick() {
       recording.gaps.push(gap)
       recording.openGaps.set(address, gap)
     }
-    gameStatus.textContent = offline.length ? `录制中 · ${offline.length} 枚戒指断流` : `录制中 · ${recording.game.level.title}`
+    gameStatus.textContent = offline.length ? `录制中 · ${offline.length} 枚戒指断流` :
+      study ? studyLabel() : `录制中 · ${recording.game.level.title}`
     return
   }
   if (offline.length) return finish("lost-ring")
-  const item = exercises[Number(exercise.value)]
+  const item = study ? natural : exercises[Number(exercise.value)]
   const elapsed = now - recording.startAtMs
   if (item.pattern) {
     const ended = renderMetronome(recording, item, elapsed, { phase, progress, time, beatRing, beep })
@@ -490,12 +526,25 @@ function tick() {
     recording.openTrial.endedAtMs = Math.round(elapsed)
     recording.openTrial = null
   }
-  if (elapsed >= 3000 + item.count * interval) return finish("complete")
+  if (elapsed >= 3000 + item.count * interval) return finish(recording.trials.length === item.count ? "complete" : "interrupted")
   if (moving && !recording.openTrial) {
     const marker = { number: trial + 1, shownAtMs: Math.round(elapsed) }
+    if (study) marker.intent = intents[trial % intents.length]
     recording.trials.push(marker)
     recording.openTrial = marker
     beep()
+  }
+  if (study) {
+    const label = moving ? recording.openTrial.intent : elapsed < 3000 ? "准备" : "放松，等待下一项"
+    if (studyTitle.textContent !== label) {
+      studyTitle.textContent = label
+      studyTitle.dataset.active = String(moving)
+    }
+    const detail = elapsed < 3000 ? `${Math.ceil((3000 - elapsed) / 1000)} 秒后开始` :
+      `第 ${trial + 1} / ${item.count} 次 · ${moving ? "按自己的想法做一次" : "回到自然姿势"}`
+    if (studyDetail.textContent !== detail) studyDetail.textContent = detail
+    studyProgress.value = progress.value
+    return
   }
   const daily = ["扶眼镜", "摸鼠标", "喝水", "打字", "手臂自然放下和抬起", "说话并比划"]
   phase.textContent = moving ? (item.id === "hard-negatives" ? daily[Math.min(5, Math.floor((elapsed - 3000) / 10000))] : item.label)
@@ -504,6 +553,115 @@ function tick() {
   time.textContent = elapsed < 3000 ? `${Math.ceil((3000 - elapsed) / 1000)} 秒后开始` : `第 ${trial + 1} / ${item.count} 次`
 }
 
+function studyLabel() {
+  return `第 ${study.index + 1} / ${tasks.length} 项 · ` + [
+    "自然手势", "右手打拍", "左手点名与力度", "双手配合", "换手与收束",
+    "长笛起奏 → 小提琴加入 → 长笛停下 · 完成后点「结束体验」", "体验反馈",
+  ][study.index]
+}
+
+function studyScreen(title, detail, action, onClick) {
+  studyPanel.hidden = false
+  byId("study-step").textContent = studyLabel()
+  studyProgress.hidden = true
+  delete studyTitle.dataset.active
+  studyTitle.textContent = title
+  studyDetail.textContent = detail
+  studyAction.hidden = !action
+  studyAction.textContent = action
+  studyAction.onclick = onClick
+  if (action) studyAction.focus()
+}
+
+function startIntents() {
+  const live = renderDevices(nowMs())
+  if (!Object.keys(selectedHands()).every(address => live.has(address))) {
+    studyDetail.textContent = "请等两枚戒指恢复连接，再点开始。"
+    return
+  }
+  studyProgress.value = 0
+  studyProgress.hidden = false
+  studyAction.hidden = true
+  Object.assign(beginRecording("group", selectedHands()), {
+    exercise: natural.id, performingHand: "both", plannedCount: natural.count, trials: [],
+  })
+}
+
+function advanceStudy() {
+  if (frame) unloadGame()
+  study.index++
+  if (tasks[study.index] !== "feedback") return launchGame()
+  study.startedFeedback = nowMs()
+  studyScreen("刚才的体验如何？", "1 表示非常不同意，5 表示非常同意。", "", null)
+  feedback.hidden = false
+}
+
+function afterStudySave(data) {
+  if (data.kind === "feedback") {
+    studyScreen("测试完成", "你的反馈和动作记录已保存在本机，谢谢参与。", "完成", endStudy)
+    byId("study-exit").hidden = true
+    return
+  }
+  const freeDone = data.task === "free" && data.finishReason === "returned"
+  if (data.finishReason !== "complete" && !freeDone) {
+    studyScreen("本项中断", "已保留部分记录。请确认两枚戒指都在线，再试一次。", "重新开始本项",
+      data.kind === "game" ? launchGame : startIntents)
+    return
+  }
+  if (data.kind === "group") {
+    studyScreen("自然手势已记录", "接下来跟着音乐练习，每次只需看当前任务。", "进入右手打拍", advanceStudy)
+  } else if (data.task === "free") {
+    advanceStudy()
+  } else {
+    gameStatus.textContent = studyLabel() + (data.gaps.length ? " · 期间有断流，记录已标记" :
+      data.quality.recommendRetry ? " · 采样质量偏低，记录已标记" : " · 已保存")
+    nextTask.hidden = false
+    nextTask.focus()
+  }
+}
+
+function endStudy() {
+  study = null
+  studyPanel.hidden = true
+  byId("setup").inert = false
+  renderDevices(nowMs())
+}
+
+byId("start-study").addEventListener("click", () => {
+  renderDevices(nowMs())
+  if (byId("start-study").disabled || !confirmHealth()) return
+  study = { id: crypto.randomUUID(), index: 0 }
+  byId("setup").inert = true
+  feedback.reset()
+  feedback.hidden = true
+  byId("study-exit").hidden = false
+  studyScreen("你会怎样指挥？", "看到金色提示后，按自己的想法做一次手势。用哪只手都可以，没有标准答案。共 12 次，约 1 分钟。戒指数据、游戏表现和反馈仅保存在本机，可随时退出。", "同意并开始", startIntents)
+})
+byId("study-exit").addEventListener("click", () => {
+  endStudy()
+  finish("stopped")
+})
+byId("study-save").addEventListener("click", savePending)
+nextTask.addEventListener("click", advanceStudy)
+
+for (const [key, prompt] of [
+  ["clarity", "我知道下一步该做什么。"], ["control", "乐团的反应符合我的意图。"], ["ease", "双手一起操作很轻松。"],
+]) {
+  const item = document.createElement("div")
+  item.innerHTML = `${prompt}<div class="rating" role="group" aria-label="${prompt}">${[1, 2, 3, 4, 5].map(n =>
+    `<label><input type="radio" name="${key}" value="${n}" required> ${n}</label>`).join("")}</div>`
+  byId("ratings").append(item)
+}
+feedback.addEventListener("submit", event => {
+  event.preventDefault()
+  const answers = Object.fromEntries(new FormData(feedback))
+  feedback.hidden = true
+  pending.push({ version: 1, kind: "feedback", studyId: study.id, playerId: playerId.value.trim(), hands: selectedHands(),
+    id: crypto.randomUUID(), startedAt: new Date(study.startedFeedback).toISOString(),
+    durationMs: Math.round(nowMs() - study.startedFeedback), finishReason: "complete", frames: [], answers })
+  void savePending()
+})
+
 stop.addEventListener("click", () => finish("stopped"))
 retry.addEventListener("click", () => pending.length ? savePending() : checkStorage())
 retryGame.addEventListener("click", savePending)
@@ -511,8 +669,17 @@ retryGame.addEventListener("click", savePending)
 openGame.addEventListener("click", () => {
   renderDevices(nowMs())
   if (openGame.disabled || !confirmHealth()) return
+  launchGame()
+})
+
+function launchGame() {
+  studyPanel.hidden = true
   gameHands = selectedHands()
   const params = new URLSearchParams({ capture: "1", ...selectedBindings() })
+  if (study) params.set("task", tasks[study.index])
+  gamePanel.toggleAttribute("data-guided", Boolean(study))
+  closeGame.textContent = study ? "退出测试" : "返回采集"
+  nextTask.hidden = true
   frame = document.createElement("iframe")
   frame.id = "game-frame"
   frame.title = "RingSymphony 关卡录制"
@@ -523,7 +690,7 @@ openGame.addEventListener("click", () => {
   gameSave.textContent = ""
   closeGame.focus()
   renderDevices(nowMs())
-})
+}
 
 function unloadGame() {
   clearTimeout(closeTimer)
@@ -532,10 +699,11 @@ function unloadGame() {
   gamePanel.hidden = true
   closeGame.disabled = false
   renderDevices(nowMs())
-  openGame.focus()
+  if (!study) openGame.focus()
 }
 
 closeGame.addEventListener("click", () => {
+  if (study) endStudy()
   if (!recording) return unloadGame()
   closeGame.disabled = true
   frame.contentWindow.postMessage({ type: "ringsymphony-capture:stop" }, location.origin)
@@ -549,7 +717,7 @@ window.addEventListener("message", (event) => {
   if (!frame || event.source !== frame.contentWindow || event.origin !== location.origin) return
   const data = event.data
   if (data?.type === "ringsymphony-capture:ready") {
-    gameStatus.textContent = "选一个关卡或自由指挥，录制会自动开始"
+    gameStatus.textContent = study ? studyLabel() : "选一个关卡或自由指挥，录制会自动开始"
   } else if (data?.type === "ringsymphony-capture:start" && !recording) {
     Object.assign(beginRecording("game", gameHands, data.atMs, data.id), {
       game: { level: data.level }, gaps: [], openGaps: new Map(),

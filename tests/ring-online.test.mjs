@@ -494,6 +494,17 @@ try {
   assert.equal(pointSave.completedGroup.exercise, "point-right")
   assert.equal(pointSave.completedGroup.performingHand, "right")
 
+  const studyId = randomUUID()
+  const answers = { clarity: "3", control: "4", ease: "2", incident: "点名时没有起奏", alternative: "" }
+  const feedback = { ...record, id: randomUUID(), studyId, kind: "feedback", answers }
+  response = await post(feedback)
+  assert.equal(response.status, 201)
+  const feedbackFile = (await response.json()).saved
+  assert.ok(feedbackFile.startsWith("feedback/"))
+  assert.deepEqual(JSON.parse(await readFile(join(directory, feedbackFile), "utf8")).answers, answers)
+  assert.equal((await post({ ...feedback, answers: { ...answers, ease: "0" } })).status, 400)
+  assert.equal((await post({ ...feedback, studyId: "missing" })).status, 400)
+
   const freeGame = { version: 1, kind: "game", id: randomUUID(), startedAt: new Date().toISOString(),
     startAtMs: 10000, durationMs: 1000, finishReason: "returned", hands: { test: "right" },
     playerId: "P01", gaps: [], buttons: [], frames: [

@@ -40,11 +40,18 @@ function valid(record) {
       !record.playerId.trim() || record.playerId.length > 64)) return false
   if (record.wearNote !== undefined && (typeof record.wearNote !== "string" || record.wearNote.length > 240)) return false
   if (record.dominantHand != null && !["left", "right", "both"].includes(record.dominantHand)) return false
+  if (record.studyId !== undefined && !UUID.test(record.studyId)) return false
   if (hands.length < 1 || hands.length > 2 || new Set(hands).size !== hands.length ||
     hands.some(hand => hand !== "left" && hand !== "right")) return false
   if (record.buttons !== undefined && (!Array.isArray(record.buttons) || !record.buttons.every(button =>
     validRingButton(button) && Object.hasOwn(record.hands, button.address) &&
     record.hands[button.address] === button.hand && Number.isInteger(button.receivedMs) && button.receivedMs >= 0))) return false
+  if (record.kind === "feedback") {
+    const answers = record.answers
+    return UUID.test(record.studyId) && record.playerId && record.frames.length === 0 &&
+      answers && ["clarity", "control", "ease"].every(key => typeof answers[key] === "string" && /^[1-5]$/.test(answers[key])) &&
+      ["incident", "alternative"].every(key => typeof answers[key] === "string" && answers[key].length <= 600)
+  }
   if (record.kind === "game") return Boolean(record.game && typeof record.game.level?.title === "string")
   if (record.bpm !== undefined && (![80, 100, 120].includes(record.bpm) || !Array.isArray(record.trials) ||
       record.trials.some((trial, i, trials) => !Number.isFinite(trial.beatAtMs) || !Number.isFinite(trial.cueAtMs) ||
@@ -69,13 +76,13 @@ function groupSummary(record, file) {
 async function save(directory, record) {
   const timestamp = new Date(record.startedAt).toISOString().replace(/[:.]/g, "-")
   const suffix = `${timestamp}-${record.id}`
-  const folder = record.kind === "group" ? "groups" : "games"
+  const folder = record.kind === "feedback" ? "feedback" : record.kind === "group" ? "groups" : "games"
   const hands = Object.values(record.hands)
   const handTag = hands.length === 1 ? `${hands[0]}-` : ""
   const groupStatus = record.finishReason !== "complete" ? "partial" : record.quality?.recommendRetry ? "check" : "complete"
   const name = record.kind === "group"
     ? `ring-${record.exercise}-${groupStatus}-${handTag}${suffix}.json`
-    : suffix
+    : record.kind === "feedback" ? `${suffix}.json` : suffix
   const location = `${folder}/${name}`
   const parent = join(directory, folder)
   const target = join(parent, name)
@@ -86,7 +93,7 @@ async function save(directory, record) {
     const temporary = await mkdtemp(join(parent, ".saving-"))
     try {
       let staged = temporary
-      if (folder === "groups") {
+      if (folder !== "games") {
         staged = join(temporary, name)
         await writeFile(staged, json(record))
       } else {

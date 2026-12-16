@@ -1,6 +1,7 @@
 // Scoring each sensor against the chart. The chart is ground truth only if the player conducted
 // what it asked for, so these drive synthetic strokes where the intent is known by construction.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { createGestureLog, MATCH_WINDOW } from '../src/ring/gesture-log.js'
 
 const study = { title: '晨光', bpm: 80, meter: 4 }
@@ -242,3 +243,39 @@ console.log('transition analysis tests passed')
 }
 
 console.log('absolute measurement logging tests passed')
+
+{
+  const log = createGestureLog()
+  log.begin(study, [{ ...cues[0], hand: 'both' }, cues[1]])
+  log.record({ hand: 'right', at: 3.28, fused: 'down' })
+  log.record({ hand: 'right', at: 3.02, fused: 'up' })
+  log.record({ hand: 'left', at: 2.82, fused: null })
+  log.record({ hand: 'left', at: 3.75, fused: 'left' })
+  const s = log.summary()
+  assert.deepEqual(log.strokes().map(e => e.match), ['extra', 'matched', 'matched', 'outside'])
+  assert.equal(s.cues, 3)
+  assert.equal(s.matched, 2)
+  assert.equal(s.byHand.left.early, 1)
+  assert.equal(s.byHand.left.unclear, 1)
+  assert.equal(s.byHand.right.wrong, 1)
+  assert.equal(s.byHand.right.extra, 1)
+  assert.equal(s.missing[0].index, 1)
+  assert.equal(s.missing[0].hand, 'right')
+  log.begin(study, cues)
+  assert.equal(log.summary().missedCues, 4)
+}
+
+{
+  const { game } = JSON.parse(await readFile(new URL('../recordings/captures-2026-11-27/games/03.json', import.meta.url)))
+  const log = createGestureLog()
+  log.begin(game.level, game.cues)
+  for (const e of game.events.filter(e => e.type === 'beat')) log.record({ ...e, fused: e.dir, ring: e.ringDir })
+  const s = log.summary()
+  assert.equal(s.cues, 24)
+  assert.equal(s.matched, 23)
+  assert.equal(s.byHand.left.outside, 14)
+  assert.equal(s.byHand.right.extra, 1)
+  assert.equal(s.matched + s.missing.length, s.cues)
+  assert.equal(s.fused.answered + s.fused.silent, s.matched)
+}
+console.log('Per-hand matching, duplicate strokes and recorded waltz pass')
