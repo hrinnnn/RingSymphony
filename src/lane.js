@@ -162,11 +162,11 @@ export function createLane(canvas) {
       const pop = t < 0.1125 ? 0.86 + (t / 0.1125) * 0.28 : t < 0.325 ? 1.14 - ((t - 0.1125) / 0.2125) * 0.14 : 1
       g.translate(x, lift)
       g.scale(pop, pop)
-      text(grade.text, 0, 0, 19, grade.color, 800, 3, grade.ink, 10)
+      text(item.partial ? "合拍" : grade.text, 0, 0, 19, item.partial ? "#f2dcae" : grade.color, 800, 3, grade.ink, 10)
       g.restore()
       g.save()
       g.globalAlpha = 1 - Math.max(0, t - 0.55) / 0.45
-      if (item.timing) text(item.timing.text, x, lift + 21, 12, item.timing.color, 700, 1, "#160f06", 6)
+      if (item.timing) text(item.timing.text, x, lift + 23, 15, item.timing.color, 700, 1, "#160f06", 6)
       g.restore()
     }
   }
@@ -200,7 +200,9 @@ export function createLane(canvas) {
     const hands = cue.hand === "both" ? ["left", "right"] : [cue.hand]
     for (const hand of hands) {
       const handGrade = cue.hits?.[hand]?.kind ?? (cue.hits ? "miss" : kind)
-      fx.push({ hand, kind: handGrade, timing: handGrade === "miss" ? null : timing, time: cue.time })
+      const issue = cue.hits?.[hand] && reason ? cue.hits[hand].reason : reason
+      const feedback = issue ? { text: issue === "方向未识别" ? "方向未确认" : issue, color: "#f2dcae" } : reason ? null : timing
+      fx.push({ hand, kind: handGrade, partial: Boolean(issue), timing: handGrade === "miss" ? null : feedback, time: cue.time })
     }
   }
 

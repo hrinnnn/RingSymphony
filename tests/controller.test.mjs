@@ -6,6 +6,8 @@ import { createConductor, FREE_BARS, FREE_BPM, FREE_METER, FREE_SCORE } from '..
 import { buildPieceChart, PIECES } from '../src/repertoire.js'
 import { PART_INFO, PARTS } from '../src/mixer.js'
 import { createGestureLog } from '../src/ring/gesture-log.js'
+import { createLesson } from '../src/lesson.js'
+import { displayEffect } from '../src/effects.js'
 import { createFistDetector } from '../src/ring/detectors.js'
 import { createRingInput } from '../src/ring/input.js'
 import { createSwell } from '../src/swell.js'
@@ -43,6 +45,7 @@ globalThis.document = { body: makeNode(), querySelector: node, querySelectorAll:
 globalThis.window = { addEventListener: (name,fn) => keys[name]=fn, setTimeout() {}, clearTimeout() {} }
 globalThis.requestAnimationFrame = fn => { nextFrame = fn }
 globalThis.__controller = {
+  createLesson, displayEffect, startLesson: async () => true, ensembleResponse() {}, releaseFinale() {},
   createSwell,
   setDynamics: (value, duration) => { audio.dynamics = value; audio.dynamicsDuration = duration },
   currentDynamics: () => audio.dynamics, setFreeExpression: value => { audio.expression = value },
@@ -147,13 +150,14 @@ tick(chart.cues[1].time+.2499); key('ArrowLeft')
 tick(chart.cues[2].time); key('ArrowLeft') // wrong direction, but the time is exact
 assert.equal(pageHits.at(-1)[3], '方向不符', 'a wrong direction has distinct feedback')
 tick(chart.duration)
-assert.equal(counts(),'Perfect 1 Good 2 Miss 33')
-assert.equal(node('#hit-rate').textContent, '3/36')
+assert.equal(counts(),'Perfect 1 Good 1 部分得分 1 Miss 33')
+assert.equal(node('#hit-rate').textContent, '2/36')
 assert.equal(node('#perfect-rate').textContent, '3%')
 assert.equal(node('#accuracy').textContent, '6%')
 assert.equal(node('#achievement').hidden, true)
 assert.match(node('#beat-review').textContent, /方向不符 1.*150 ms 1/)
 assert.match(node('#timing').innerHTML, /偏晚 2/, 'the result screen counts late hits')
+assert.match(node('#timing').innerHTML, /全部得分动作.*±30 ms/, 'timing spread uses a tighter window than the grade')
 assert.equal(settings.bias, null, 'two hits are too few to suggest a delay')
 assert.deepEqual(pageHits.at(-1).slice(1, 2), ['miss'])
 console.log('Replay resets dynamics; 120/250 ms boundaries, wrong directions, expired events and late-hit summary: pass')
@@ -473,7 +477,7 @@ await node('#retry').handlers.click()
 ringLive.add('right')
 tick(ringStudy.cues[0].time)
 gesture('beat', 'right', { dir: null })
-assert.equal(node('#tally').textContent, '0100', 'an unclear direction is judged on time alone')
+assert.equal(node('#tally').textContent, '0050', 'an unclear direction earns only timing credit')
 assert.equal(pageHits.at(-1)[3], '方向未识别')
 const previousErrors = ringErrors.length
 await node('#retry').handlers.click()
@@ -1675,12 +1679,13 @@ assert.equal(new Set(messages('start').map(message => message.id)).size, message
 performance.now = realNow
 console.log('Embedded free capture: availability, ring gating, both cursors, lasso decisions, raw events, completion, restart and return pass')
 
+let trialSequence = 0
 async function openGuided(task) {
   nodes.clear()
   ringLive.add('left')
   ringLive.add('right')
   window.location.search = '?capture=1&left=left-device&right=right-device&task=' + task
-  const code = `const {${names}}=globalThis.__controller;\n${source}\n// guided ${task}`
+  const code = `const {${names}}=globalThis.__controller;\n${source}\n// guided ${task} ${++trialSequence}`
   await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
   assert.equal(node('#level-list').children.length, 1)
   await node('#level-list').children[0].handlers.click()
@@ -1693,10 +1698,28 @@ for (const cue of chart.cues.filter(cue => cue.kind === 'beat')) {
 }
 tick(chart.duration + 1)
 assert.equal(messages('finish').at(-1).game.cues.length, 32)
-assert.equal(node('#hit-rate').textContent, '32/32')
+assert.equal(node('#hit-rate').textContent, '31/32')
 assert.equal(node('#accuracy').textContent, '98%')
-assert.match(node('#achievement').textContent, /卓越演出/)
+assert.equal(node('#achievement').hidden, true, 'a wrong direction cannot win a flawless badge')
 assert.equal(messages('finish').at(-1).game.report.summary.byHand.right.directions.down.total, 8)
+assert.equal(messages('finish').at(-1).game.performance.partial, 1)
+
+for (const rule of ['right', 'rhythm']) {
+  await openGuided(rule)
+  for (const cue of chart.cues.filter(c => c.kind === 'beat')) {
+    tick(cue.time)
+    gesture('beat', 'right', { dir: null, tier: 'strong' })
+  }
+  tick(chart.duration + 1)
+  const score = messages('finish').at(-1).game.performance
+  assert.equal(score.directionBonus, 0)
+  assert.equal(score.unclear, 32)
+  assert.equal(score.bestStreak, rule === 'right' ? 0 : 32)
+  assert.equal(score.fullHits, rule === 'right' ? 0 : 32)
+  assert.equal(score.weightedPercent, rule === 'right' ? 50 : 100)
+  assert.equal(score.timingGood, 0)
+  assert.equal(node('#achievement').hidden, rule === 'right')
+}
 
 await openGuided('left')
 const point = chart.cues.find(cue => cue.kind === 'cue')
@@ -1741,6 +1764,11 @@ clickPart('flute')
 key('g')
 tick(2)
 assert.match(node('#cue-hint').textContent, /已完成/)
+const priorCutoffs = audio.freeStops
+gesture('fist', 'left')
+assert.equal(audio.freeStops, priorCutoffs, 'a lone fist without a target cannot end the orchestra')
+gesture('fist', 'right')
+assert.equal(audio.freeStops, priorCutoffs + 1, 'two unbound fists can end the orchestra')
 node('#exit').handlers.click()
 assert.deepEqual(messages('finish').at(-1).game.free.actions.filter(a => a.type === 'task-step').map(a => a.step), [1,2,3])
 console.log('Guided user test: isolated scores, ring-only controls, cue outcomes and free goals pass')

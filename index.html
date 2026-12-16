@@ -26,10 +26,16 @@
         <p class="eyebrow">TAKE THE PODIUM</p>
         <h1>让乐声，<em>随你而起</em>。</h1>
         <p class="intro">右手掌握节拍，左手唤醒乐团。<br>站上指挥台，开始你的第一场演出。</p>
+        <div class="home-options">
+          <button id="tour" type="button">看懂舞台</button>
+          <button id="rehearse" type="button">互动彩排</button>
+          <label>打拍规则 <select id="rule"><option value="direction">方向与节奏</option><option value="rhythm">节奏优先</option></select></label>
+        </div>
         <div id="level-list"></div>
         <div id="camera-offer" hidden></div>
       </section>
 
+      <section id="lesson-finished" hidden>彩排结束，点击上方「下一项」开始演出。</section>
       <section id="play" hidden>
         <div class="frame hall">
           <canvas id="view" aria-label="第一人称乐团舞台：方向键或右侧滑动打拍，点击乐手进入，E 渐强，D 渐弱"></canvas>
@@ -42,7 +48,7 @@
           <div id="progress"><span id="progress-fill"></span></div>
           <div class="session"><h2 id="session-title">练习曲</h2><p id="session-sub">ÉTUDE I　/　4:4　/　96 BPM</p></div>
           <div class="stage-side">
-            <div class="tally"><small id="tally-label">SCORE</small><span id="tally">0000</span></div>
+            <div class="tally"><small id="tally-label">SCORE</small><span id="tally">0000</span><span id="combo" hidden></span></div>
             <aside id="stage-camera" hidden aria-label="演奏时的摄像头画面">
               <button type="button" role="switch" aria-checked="false" aria-controls="stage-preview">
                 手部预览<span aria-hidden="true"></span>
@@ -55,6 +61,23 @@
           </div>
           <div class="conducting-hud"><div class="beats"><i class="beat-dot"></i><i class="beat-dot"></i><i class="beat-dot"></i><i class="beat-dot"></i></div><p id="cue-hint">预备</p></div>
           <div id="mixer" aria-label="声部"></div>
+          <div id="effect" hidden aria-live="polite">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path id="effect-icon"/></svg>
+            <span id="effect-name"></span><i><b id="effect-fill"></b></i>
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path id="gesture-icon"/></svg>
+          </div>
+          <div id="lesson" hidden>
+            <p id="lesson-progress"></p>
+            <h2 id="lesson-title"></h2>
+            <p id="lesson-note" aria-live="polite"></p>
+            <button type="button" id="lesson-repeat">再看一次</button>
+            <button type="button" id="lesson-next"></button>
+          </div>
+          <div id="free-tools" hidden>
+            <button id="free-enter" type="button">起奏 · F</button>
+            <button id="free-mute" type="button">停止已选 · G</button>
+            <button id="free-end" type="button">全团收束</button>
+          </div>
           <div id="conduct" hidden>
             <b id="conduct-title">指挥谱</b>
             <div id="conduct-marks"></div>
@@ -66,15 +89,18 @@
               <p class="stars" id="stars"></p>
             <div id="achievement" hidden></div>
             <div class="performance-metrics">
-              <div><small>命中</small><strong id="hit-rate"></strong></div>
+              <div><small>合拍与动作</small><strong id="hit-rate"></strong></div>
               <div><small>完美率</small><strong id="perfect-rate"></strong></div>
               <div><small>加权得分</small><strong class="accuracy" id="accuracy"></strong></div>
             </div>
+              <p id="result-tip"></p>
+              <details id="breakdown"><summary>查看各项表现</summary>
               <p class="counts" id="counts"></p>
             <p class="beat-review" id="beat-review"></p>
               <p class="counts" id="dynamics-results" hidden></p>
               <p class="timing" id="timing"></p>
               <div id="gesture-report" aria-label="传感器对照"></div>
+              </details>
               <div class="actions">
                 <button id="retry" type="button" class="candy pink">再来一次</button>
                 <button id="back" type="button" class="candy plain">换一关</button>

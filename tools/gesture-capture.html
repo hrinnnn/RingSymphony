@@ -25,7 +25,25 @@
       .game-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 8px 16px; border-bottom: 1px solid #4c463c; }
       #game-frame { flex: 1; width: 100%; border: 0; }
       #study:not([hidden]) { position: fixed; inset: 0; overflow: auto; display: grid; justify-items: center; background: radial-gradient(ellipse at top, #233446, #10141c 75%); }
-      #study > div { width: min(92vw, 620px); margin: auto; padding: 30px 0; text-align: center; }
+      #study > div { width: min(92vw, 680px); margin: auto; padding: 30px 0; text-align: center; }
+      body:has(#reference-live:not([hidden])) #study::before { content: "● 手部录像中"; position: fixed; top: 18px; left: 22px; color: #ffb59c; }
+      #study-step { font-size: 14px; letter-spacing: .12em; }
+      #study-detail { color: #d9d8d1; max-width: 36em; margin: 12px auto 24px; }
+      #study-title { line-height: 1.4; }
+      #study button { border-radius: 6px; }
+      #study #hand-preview { max-width: 300px; max-height: 190px; transform: scaleX(-1); }
+      #reflections, #reference { text-align: left; }
+      #reflections fieldset { padding: 12px 16px; }
+      #reflections legend { color: #ffe3b2; }
+      #reflections .rating { margin: 0; }
+      #intent-timer { display: inline-block; height: 6px; background: #a6e9d4; border-radius: 4px; }
+      #manual-setup { margin-top: 18px; }
+      #manual-setup summary { cursor: pointer; color: #c1cbd4; }
+      #start-study { padding: 12px 22px; }
+      body:has(#study:not([hidden]), #game-panel:not([hidden])) { overflow: hidden; }
+      #study #reference button { margin: 4px; font-size: 14px; }
+      #reference { margin: 10px auto; padding: 16px; background: #171e27; }
+      #study .rating label:has(:checked) { color: #ffda8d; background: #423521; }
       #study-title { font-size: clamp(26px, 4vw, 40px); margin: 16px 0; }
       #study-step, #study-title[data-active="true"] { color: #ffda8d; }
       #study progress { accent-color: #edcf93; margin: 24px 0; }
@@ -77,6 +95,8 @@
       <label>佩戴姿态 / 备注 <input id="wear-note" type="text" maxlength="240" placeholder="例如食指常规 / 旋转 90 度"></label>
       <label>惯用手 <select id="dominant-hand"><option value="">未填</option><option value="right">右手</option><option value="left">左手</option><option value="both">双手</option></select></label>
       <p><button type="button" id="start-study" disabled>开始用户测试</button>　双戒指 · 自然手势、关卡、自由指挥和反馈</p>
+      <details id="manual-setup">
+      <summary>研究人员 · 单组采集设置</summary>
       <label>本组动作 <select id="exercise"></select></label>
       <div id="metronome-controls" hidden>
         <label>动作手 <select id="timed-hand"><option value="right">右手</option><option value="left">左手</option></select></label>
@@ -85,6 +105,7 @@
       <p id="instructions"></p>
       <p id="group-count" class="muted"></p>
       <button id="start" disabled>开始这一组</button>
+      </details>
     </form>
     <section aria-label="采集进度">
       <h2 id="phase">等待选定戒指就绪</h2>
@@ -109,7 +130,18 @@
         <p id="study-step"></p>
         <h2 id="study-title" aria-live="polite"></h2>
         <p id="study-detail"></p>
+        <div id="reference" hidden>
+          <label><input type="checkbox" id="reference-opt"> 我同意额外录制手部视频，供研究组核对实际动作（可选）</label>
+          <small>只录任务期间的无声画面，保存在本机。请把摄像头对准双手，避开脸和旁人。取消勾选即可关闭，拒绝不影响参与。</small>
+          <p id="reference-status" role="status"></p>
+          <video id="hand-preview" muted autoplay playsinline hidden></video>
+        </div>
+        <span id="intent-timer"></span>
         <progress id="study-progress" max="1" value="0" hidden></progress>
+        <form id="reflections" hidden>
+          <div id="descriptions"></div>
+          <button type="submit">保存我的做法，进入彩排</button>
+        </form>
         <form id="feedback" hidden>
           <div id="ratings"></div>
           <label>哪次操作和你的预期不同？当时想做什么，实际发生了什么？
@@ -127,6 +159,7 @@
       <div class="game-bar">
         <button id="close-game" type="button">返回采集</button>
         <span id="game-status" role="status"></span>
+        <span id="reference-live" hidden>● 手部录像中</span>
         <span id="game-button-status" role="status" hidden></span>
         <span id="save-game" role="status"></span>
         <button id="retry-game-save" type="button" hidden>重试保存</button>

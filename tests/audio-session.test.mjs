@@ -6,7 +6,8 @@ const setPoints = []
 const param = () => ({ value: 0, ramps: [], cancelScheduledValues() {},
   setValueAtTime(value, time) { setPoints.push({ value, time }) },
   linearRampToValueAtTime(value, time) { setPoints.push({ value, time }) },
-  linearRampTo(value, duration, time) { this.value = value; this.ramps.push({ value, duration, time }) }, rampTo() {},
+  linearRampTo(value, duration, time) { this.value = value; this.ramps.push({ value, duration, time }) },
+  rampTo(value, duration) { this.linearRampTo(value, duration) },
   getValueAtTime() { return this.value } })
 class Instrument {
   gain = param(); volume = param(); loaded = true
@@ -21,6 +22,7 @@ const scheduled = new Map()
 const raw = { currentTime: 100, baseLatency: 0.02, outputLatency: 0.03 }
 const transport = { PPQ: 192, bpm: { ...param(), linearRampToValueAtTime() {} },
   ticks: 0, stop() {}, cancel() { scheduled.clear() }, schedule() {},
+  scheduleRepeat(callback, interval) { scheduled.set(interval, callback) },
   scheduleOnce(callback, at) { scheduled.set(at, callback) },
   start(at, offset) { startAt = at; startOffset = offset; transportStarts++ },
   getSecondsAtTime(at) { if (at < startAt) { oldTimeReads++; return 999 } return at - startAt },
@@ -38,7 +40,7 @@ globalThis.__audioSessionTest = {
 }
 const source = (await readFile(new URL('../src/audio.js', import.meta.url), 'utf8')).replace(/^import .* from .*\r?\n/gm, '')
 const names = Object.keys(globalThis.__audioSessionTest).join(',')
-const audio = await import('data:text/javascript;base64,' + Buffer.from(`const {${names}} = globalThis.__audioSessionTest;\n${source}`).toString('base64'))
+const audio = await import('data:text/javascript;base64,' + Buffer.from(`const {${names}} = globalThis.__audioSessionTest;\n${source}\nexport { parts }`).toString('base64'))
 const chart = { bpm: 100, meter: 4, study: {}, duration: 10 }
 const verifyNewSession = () => {
   assert.ok(audio.songSeconds() <= 0, 'a fresh session must not expose the preceding song time')
@@ -47,7 +49,20 @@ const verifyNewSession = () => {
   raw.currentTime += 0.4
   assert.ok(audio.songSeconds() > 0 && audio.songSeconds() < 1)
 }
+await audio.startLesson({})
+assert.ok(scheduled.has('4n'))
+audio.setDynamics(1.4)
+audio.ensembleResponse(0.48)
+assert.equal(audio.currentDynamics(), 1.4)
+assert.equal(audio.parts.response.gain.value, 0.48)
+audio.releaseFinale(-0.03)
+assert.equal(audio.parts.response.gain.value, 0)
+assert.equal(audio.parts.response.gain.ramps.at(-1).duration, 0.06)
+audio.stopLevel()
 await audio.startLevel(chart, {})
+assert.equal(audio.parts.response.gain.value, 1)
+assert.equal(audio.currentDynamics(), 1)
+assert.ok(!scheduled.has('4n'))
 verifyNewSession()
 raw.currentTime += 60
 audio.stopLevel()

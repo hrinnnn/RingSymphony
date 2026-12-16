@@ -54,7 +54,7 @@ def streams_for(record, frames, aliases):
 
 def gameplay_for(record, origins, aliases):
     game = record["game"]
-    result = {key: game[key] for key in ("level", "settings", "chart", "counts", "cues") if key in game}
+    result = {key: game[key] for key in ("level", "settings", "chart", "counts", "cues", "practice", "performance") if key in game}
     if clock := game.get("clock"):
         result["clock"] = {"receivedMs": round(clock["atMs"] - record["startAtMs"], 3),
                            "songSeconds": clock["songSeconds"]}

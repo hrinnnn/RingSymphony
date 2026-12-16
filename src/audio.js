@@ -16,7 +16,8 @@ function ensure() {
   if (parts) return
   const output = new Tone.Gain(1).toDestination()
   const reverb = new Tone.Reverb({ decay: 2.2, wet: 0.2 }).connect(output)
-  const master = new Tone.Gain(1).connect(reverb)
+  const response = new Tone.Gain(1).connect(reverb)
+  const master = new Tone.Gain(1).connect(response)
   const synths = {
     piano: new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: "triangle" },
@@ -80,7 +81,7 @@ function ensure() {
   synths.tick = new Tone.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.02 } })
   synths.kick.volume.value = -8
   synths.tick.volume.value = -16
-  parts = { synths, samplers, gates, meters, master, output, samplesReady: Promise.all(ready) }
+  parts = { synths, samplers, gates, meters, master, output, response, samplesReady: Promise.all(ready) }
 }
 
 function voice(part) {
@@ -135,6 +136,8 @@ function resetTransport(bpm, meter) {
   })
   parts.master.gain.cancelScheduledValues(0)
   parts.master.gain.value = 1
+  parts.response.gain.cancelScheduledValues(0)
+  parts.response.gain.value = 1
   parts.output.gain.cancelScheduledValues(0)
   parts.output.gain.value = 1
   // Keep the reference pulse clear in the rhythm levels.
@@ -153,6 +156,38 @@ export function setDynamics(amount, duration = 0.2) {
 export function currentDynamics() {
   if (!parts) return 1
   return parts.master.gain.getValueAtTime(Tone.immediate())
+}
+
+// The pulse bypasses this gain. An expressive fade must not move the beat clock.
+export function ensembleResponse(gain, seconds = 0.35) {
+  parts?.response.gain.rampTo(gain, seconds)
+}
+
+export function releaseFinale(seconds) {
+  if (!parts) return
+  parts.output.gain.cancelScheduledValues(Tone.immediate())
+  parts.response.gain.rampTo(0, Math.max(0.06, seconds))
+}
+
+export async function startLesson(hooks) {
+  const generation = ++freeGeneration
+  await Tone.start()
+  if (generation !== freeGeneration) return false
+  ensure()
+  resetTransport(80, 4)
+  const melody = { piano: ["C3", "G3", "A3", "G3"], violin: ["E5", "G5", "A5", "G5"], flute: ["C5", "D5", "E5", "D5"] }
+  let beat = 0
+  Tone.Transport.scheduleRepeat(time => {
+    const i = beat++ % 4
+    for (const [part, notes] of Object.entries(melody)) {
+      if (parts.gates[part].gain.getValueAtTime(time) < 0.05) continue
+      voice(part).triggerAttackRelease(notes[i], 0.58, time, part === "piano" ? 0.52 : 0.66)
+      Tone.Draw.schedule(() => hooks.onNote({ part, note: notes[i], dur: 0.58, vel: 0.65 }), time)
+    }
+  }, "4n")
+  playbackStart = Tone.now() + 0.1
+  Tone.Transport.start(playbackStart)
+  return true
 }
 
 export async function startLevel(chart, hooks) {

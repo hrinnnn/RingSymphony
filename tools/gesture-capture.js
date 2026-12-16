@@ -3,6 +3,9 @@ import { captureGroupKey, rememberGroup } from "./capture-groups.js"
 import { timedTrials, renderMetronome } from "./capture-metronome.js"
 import { validRingButton } from "../src/ring/buttons.js"
 
+import { studyPlan, intents, taskLabels } from "./study-plan.js"
+import { createReferenceVideo, saveVideo } from "./reference-video.js"
+
 const exercises = [
   { id: "transition-4beat", label: "节拍器 · 四拍连续变向", hand: "both", pattern: ["down", "left", "right", "up"], count: 32, hint: "下、左、右、上循环 8 小节。让每次挥拍落在滴答上，自然衔接下一拍。" },
   { id: "transition-3beat", label: "节拍器 · 三拍连续变向", hand: "both", pattern: ["down", "right", "up"], count: 24, hint: "下、右、上循环 8 小节。让每次挥拍落在滴答上，自然衔接下一拍。" },
@@ -97,9 +100,11 @@ const studyAction = byId("study-action")
 const studyProgress = byId("study-progress")
 const nextTask = byId("next-task")
 const feedback = byId("feedback")
-const tasks = ["intents", "right", "left", "both", "joy", "free", "feedback"]
-const intents = ["给乐团一个节拍", "让小提琴开始演奏", "让声音逐渐变强", "让声音逐渐变弱",
-  "一起选中长笛和小提琴", "让全团同时停下"]
+const reflections = byId("reflections")
+const video = createReferenceVideo({ opt: byId("reference-opt"), preview: byId("hand-preview"),
+  status: byId("reference-status"), indicator: byId("reference-live"), start: studyAction, clock: nowMs })
+const videos = new Map()
+let tasks = []
 const natural = { id: "natural-intents", count: intents.length * 2, hand: "both", action: 4000 }
 let study = null
 
@@ -328,6 +333,7 @@ function beginRecording(kind, hands, at = nowMs(), id = crypto.randomUUID()) {
     ...(study && { studyId: study.id, task: tasks[study.index] }),
     playerId: playerId.value.trim(), wearNote: wearNote.value.trim(), dominantHand: dominantHand.value || null,
     preflight, forcedHealth: !healthPassed && forceHealth.checked }
+  if (study) video.begin(recording)
   return recording
 }
 
@@ -341,6 +347,8 @@ function finish(reason, game) {
     completed.trials = completed.trials.filter(trial => trial.beatAtMs <= durationMs)
       .map(trial => ({ ...trial, endedAtMs: Math.min(trial.endedAtMs, durationMs) }))
   }
+  const footage = video.finish(completed)
+  if (footage) videos.set(completed.id, footage)
   recording = null
   for (const tone of scheduledTones) tone.stop()
   scheduledTones.clear()
@@ -371,7 +379,7 @@ function showSaveStatus(text, failed = false) {
   retry.hidden = retryGame.hidden = !failed
   if (study) {
     byId("study-save").hidden = !failed
-    byId("study-exit").disabled = pending.length > 0
+    byId("study-exit").disabled = pending.length > 0 && !failed
     if (pending.length) {
       const notice = failed ? "保存失败，记录还在页面内，请重试保存" : "正在保存…"
       if (frame) gameStatus.textContent = notice
@@ -392,6 +400,10 @@ async function savePending() {
   try {
     while (pending.length) {
       const data = pending[0]
+      if (videos.has(data.id)) {
+        await saveVideo(data, videos.get(data.id))
+        videos.delete(data.id)
+      }
       const response = await fetch("/api/capture", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -529,7 +541,7 @@ function tick() {
   if (elapsed >= 3000 + item.count * interval) return finish(recording.trials.length === item.count ? "complete" : "interrupted")
   if (moving && !recording.openTrial) {
     const marker = { number: trial + 1, shownAtMs: Math.round(elapsed) }
-    if (study) marker.intent = intents[trial % intents.length]
+    if (study) marker.intent = study.prompts[trial]
     recording.trials.push(marker)
     recording.openTrial = marker
     beep()
@@ -544,6 +556,7 @@ function tick() {
       `第 ${trial + 1} / ${item.count} 次 · ${moving ? "按自己的想法做一次" : "回到自然姿势"}`
     if (studyDetail.textContent !== detail) studyDetail.textContent = detail
     studyProgress.value = progress.value
+    byId("intent-timer").style.width = moving ? (100 * (1 - (elapsed - 3000) % interval / action)) + "%" : "0"
     return
   }
   const daily = ["扶眼镜", "摸鼠标", "喝水", "打字", "手臂自然放下和抬起", "说话并比划"]
@@ -554,14 +567,13 @@ function tick() {
 }
 
 function studyLabel() {
-  return `第 ${study.index + 1} / ${tasks.length} 项 · ` + [
-    "自然手势", "右手打拍", "左手点名与力度", "双手配合", "换手与收束",
-    "长笛起奏 → 小提琴加入 → 长笛停下 · 完成后点「结束体验」", "体验反馈",
-  ][study.index]
+  return `第 ${study.index + 1} / ${tasks.length} 项 · ${taskLabels[tasks[study.index]]}`
 }
 
 function studyScreen(title, detail, action, onClick) {
   studyPanel.hidden = false
+  byId("intent-timer").style.width = "0"
+  byId("reference").hidden = true
   byId("study-step").textContent = studyLabel()
   studyProgress.hidden = true
   delete studyTitle.dataset.active
@@ -579,6 +591,7 @@ function startIntents() {
     studyDetail.textContent = "请等两枚戒指恢复连接，再点开始。"
     return
   }
+  byId("reference").hidden = true
   studyProgress.value = 0
   studyProgress.hidden = false
   studyAction.hidden = true
@@ -590,13 +603,31 @@ function startIntents() {
 function advanceStudy() {
   if (frame) unloadGame()
   study.index++
+  if (tasks[study.index] === "intents") {
+    studyScreen("现在换你来指挥", "看到金色提示，用你喜欢的方式表达这个意图。每个提示做一次，用哪只手都可以。共 12 次，约 1 分钟。", "开始自然手势", startIntents)
+    return
+  }
+  if (tasks[study.index] === "reflection") {
+    study.startedReflection = nowMs()
+    studyScreen("你是怎么做的？", "按刚才的记忆选择用手。两次做法不同，也可以写下来。", "", null)
+    byId("descriptions").innerHTML = study.prompts.slice(0, intents.length).map((intent,i) =>
+      `<fieldset><legend>${intent}</legend><div class="rating">${[["left","左手"],["right","右手"],["both","双手"],["other","其他 / 不记得"]].map(([key, label]) =>
+        `<label><input type="radio" name="hand${i}" value="${key}" required> ${label}</label>`).join("")}</div>
+        <input type="text" name="note${i}" aria-label="${intent}的做法" maxlength="240" placeholder="选填 · 简短描述你的动作"></fieldset>`).join("")
+    reflections.hidden = false
+    studyPanel.scrollTop = 0
+    return
+  }
   if (tasks[study.index] !== "feedback") return launchGame()
+  video.close()
+  studyPanel.scrollTop = 0
   study.startedFeedback = nowMs()
   studyScreen("刚才的体验如何？", "1 表示非常不同意，5 表示非常同意。", "", null)
   feedback.hidden = false
 }
 
 function afterStudySave(data) {
+  if (data.kind === "reflection") return advanceStudy()
   if (data.kind === "feedback") {
     studyScreen("测试完成", "你的反馈和动作记录已保存在本机，谢谢参与。", "完成", endStudy)
     byId("study-exit").hidden = true
@@ -609,7 +640,7 @@ function afterStudySave(data) {
     return
   }
   if (data.kind === "group") {
-    studyScreen("自然手势已记录", "接下来跟着音乐练习，每次只需看当前任务。", "进入右手打拍", advanceStudy)
+    advanceStudy()
   } else if (data.task === "free") {
     advanceStudy()
   } else {
@@ -621,7 +652,9 @@ function afterStudySave(data) {
 }
 
 function endStudy() {
+  video.close()
   study = null
+  reflections.hidden = true
   studyPanel.hidden = true
   byId("setup").inert = false
   renderDevices(nowMs())
@@ -630,22 +663,40 @@ function endStudy() {
 byId("start-study").addEventListener("click", () => {
   renderDevices(nowMs())
   if (byId("start-study").disabled || !confirmHealth()) return
-  study = { id: crypto.randomUUID(), index: 0 }
+  study = { id: crypto.randomUUID(), index: 0, ...studyPlan() }
+  tasks = study.tasks
+  byId("manual-setup").open = false
   byId("setup").inert = true
   feedback.reset()
   feedback.hidden = true
   byId("study-exit").hidden = false
-  studyScreen("你会怎样指挥？", "看到金色提示后，按自己的想法做一次手势。用哪只手都可以，没有标准答案。共 12 次，约 1 分钟。戒指数据、游戏表现和反馈仅保存在本机，可随时退出。", "同意并开始", startIntents)
+  studyScreen("你会怎样指挥？", "先认识舞台效果，再试试你自己的手势。没有标准答案。之后还有彩排、演出与反馈。戒指数据、游戏表现和回答保存在本机，随时可退出。", "同意并开始", launchGame)
+  byId("reference").hidden = false
+  studyPanel.scrollTop = 0
 })
 byId("study-exit").addEventListener("click", () => {
-  endStudy()
   finish("stopped")
+  endStudy()
 })
 byId("study-save").addEventListener("click", savePending)
 nextTask.addEventListener("click", advanceStudy)
 
+reflections.addEventListener("submit", event => {
+  event.preventDefault()
+  const data = new FormData(reflections)
+  const responses = study.prompts.slice(0, intents.length).map((intent, i) =>
+    ({ intent, hand: data.get("hand" + i), description: data.get("note" + i) }))
+  reflections.hidden = true
+  pending.push({ version: 1, kind: "reflection", studyId: study.id, playerId: playerId.value.trim(), hands: selectedHands(),
+    id: crypto.randomUUID(), startedAt: new Date(study.startedReflection).toISOString(), durationMs: Math.round(nowMs() - study.startedReflection),
+    finishReason: "complete", frames: [], responses })
+  void savePending()
+})
+
 for (const [key, prompt] of [
   ["clarity", "我知道下一步该做什么。"], ["control", "乐团的反应符合我的意图。"], ["ease", "双手一起操作很轻松。"],
+  ["agency", "我感觉自己真的在控制乐团。"], ["intuitive", "游戏要求的手势符合我的直觉。"],
+  ["fatigue", "操作过程中我的手臂感到疲劳。"],
 ]) {
   const item = document.createElement("div")
   item.innerHTML = `${prompt}<div class="rating" role="group" aria-label="${prompt}">${[1, 2, 3, 4, 5].map(n =>
@@ -703,12 +754,13 @@ function unloadGame() {
 }
 
 closeGame.addEventListener("click", () => {
-  if (study) endStudy()
+  if (study && !recording) endStudy()
   if (!recording) return unloadGame()
   closeGame.disabled = true
   frame.contentWindow.postMessage({ type: "ringsymphony-capture:stop" }, location.origin)
   closeTimer = setTimeout(() => {
     finish("stopped")
+    if (study) endStudy()
     unloadGame()
   }, 1500)
 })
@@ -718,6 +770,8 @@ window.addEventListener("message", (event) => {
   const data = event.data
   if (data?.type === "ringsymphony-capture:ready") {
     gameStatus.textContent = study ? studyLabel() : "选一个关卡或自由指挥，录制会自动开始"
+  } else if (data?.type === "ringsymphony-capture:tour-done" && study && tasks[study.index] === "tour") {
+    advanceStudy()
   } else if (data?.type === "ringsymphony-capture:start" && !recording) {
     Object.assign(beginRecording("game", gameHands, data.atMs, data.id), {
       game: { level: data.level }, gaps: [], openGaps: new Map(),
@@ -726,6 +780,7 @@ window.addEventListener("message", (event) => {
     gameStatus.textContent = "录制中"
   } else if (data?.type === "ringsymphony-capture:finish" && recording?.id === data.id) {
     finish(data.reason, data.game)
+    if (data.reason === "stopped" && study) endStudy()
   } else if (data?.type === "ringsymphony-capture:closed") {
     unloadGame()
   }

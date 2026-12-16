@@ -419,7 +419,7 @@ function hand(right) {
     batonLag = new THREE.Group()
     group.add(batonLag)
     rod(batonLag, [0.02, -0.01, -0.04], [-0.01, 0.08, -0.1], 0.014, oak, 0.011)
-    tip = rod(batonLag, [-0.01, 0.08, -0.1], [-0.12, 0.43, -0.38], 0.007, material(0xf3ece0), 0.005)
+    tip = rod(batonLag, [-0.01, 0.08, -0.1], [-0.12, 0.43, -0.38], 0.006, material(0xbca785), 0.004)
   }
   group.userData = { fingers, thumb, batonLag, tip, forearm, cuff }
   group.renderOrder = 6
@@ -933,21 +933,14 @@ export function createWorld(canvas, laneCanvas) {
   swell.name = "Volume cue"
   swell.visible = false
   scene.add(swell)
-  const band = mesh(swell, new THREE.PlaneGeometry(1, 1), glow(0xfff4df, 0.36))
+  const band = mesh(swell, new THREE.PlaneGeometry(1, 1), glow(0xffdb8c, 0.12))
   const targetLine = mesh(swell, new THREE.PlaneGeometry(1, 0.018), glow(0xffd887, 0.85))
   const edge = mesh(swell, new THREE.PlaneGeometry(1, 0.025), glow(0xfff6df, 0.95))
   for (const piece of [band, targetLine, edge]) {
     piece.castShadow = piece.receiveShadow = false
   }
-  const swellSign = makeArrow()
-  swell.add(swellSign)
-  swellSign.visible = true
-  swellSign.scale.set(1.32, 1.08, 1)
-  arrowRim.color.setHex(0x503416)
-  for (const layer of swellSign.children) {
-    layer.material.depthTest = false
-    layer.renderOrder += 2
-  }
+  const swellSign = mesh(swell, new THREE.CircleGeometry(0.065, 24), glow(0xffda87, 1))
+  swellSign.castShadow = swellSign.receiveShadow = false
   function createMeter(name) {
     const meter = new THREE.Group()
     meter.name = name
@@ -1187,7 +1180,7 @@ export function createWorld(canvas, laneCanvas) {
         ring.color.setHex(0xff4444)
         ring.opacity = missLeft
       } else {
-        ring.color.setHex(pointing || entrance > 0 || confirmed > 0 ? 0xffdf95 : selected ? 0xfff1cd : 0xffffff)
+        ring.color.setHex(selected ? 0xffc04f : pointing || entrance > 0 || confirmed > 0 ? 0xffdf95 : 0xb4e8de)
         const restingRing = playing.has(part) ? 0.18 + energy * 0.18 : 0
         ring.opacity = Math.max(entrance, confirmed, pointing ? 1 : selected || pending || prompted ? 0.8 : soloing ? 0.42 : restingRing)
       }
@@ -1195,7 +1188,7 @@ export function createWorld(canvas, laneCanvas) {
       // One slow breath, well under the ring's brightness, so a selection is noticed at a
       // glance but never pulls focus from the musicians themselves.
       const selectionGlow = disc.userData.selectionGlow
-      const glowTarget = selected ? 0.5 + 0.08 * Math.sin(t * 1.6) : 0
+      const glowTarget = selected ? 0.76 + 0.08 * Math.sin(t * 1.6) : 0
       selectionGlow.material.opacity = THREE.MathUtils.lerp(selectionGlow.material.opacity, glowTarget, 0.12)
       selectionGlow.visible = selectionGlow.material.opacity > 0.01
     })
@@ -1211,6 +1204,7 @@ export function createWorld(canvas, laneCanvas) {
       note.material.opacity = 1 - Math.max(0, data.age - 0.9) / 0.7
     }
     ;[left, right].forEach((item, index) => {
+      item.visible = !sections.hideHands
       const state = handStates[index], active = t < state.until
       const rest = rests[index].clone()
       const age = t - (state.from || 0)
@@ -1301,7 +1295,7 @@ export function createWorld(canvas, laneCanvas) {
         return
       }
       if (marked.has(part)) {
-        if (asked?.kind !== "swell") {
+        if (asked?.kind !== "swell" && asked?.kind !== "cut" && asked?.kind !== "point") {
           for (const person of playersOf(part)) targeted.push({ person, progress: undefined })
         }
         shown.push(center)
@@ -1351,7 +1345,7 @@ export function createWorld(canvas, laneCanvas) {
       arch.rotation.set(0, 0, 0)
     } else arch.visible = false
     const arrive = Math.min(1, Math.max(0, sections.arrive ?? 0))
-    if (asked && asked.kind !== "point" && asked.kind !== "swell" && shown.length) {
+    if (asked && asked.kind !== "point" && asked.kind !== "swell" && asked.kind !== "cut" && shown.length) {
       const center = shown.reduce((sum, spot) => sum.add(spot), new THREE.Vector3()).multiplyScalar(1 / shown.length)
       center.y += 2.85
       updateMeter(meter, center, arrive)
@@ -1375,11 +1369,9 @@ export function createWorld(canvas, laneCanvas) {
       targetLine.position.y = down ? 0 : height
       const complete = asked.progress === 1
       targetLine.visible = !complete
-      arrowFace.color.setHex(complete ? 0xa3edda : 0xffd477)
+      swellSign.material.color.setHex(complete ? 0xa3edda : 0xffd477)
       edge.material.color.setHex(complete ? 0xa3edda : 0xfff6df)
-      // Seat the rim of the arrow directly on the moving edge in both directions.
-      swellSign.rotation.z = down ? Math.PI : 0
-      swellSign.position.y = column + (down ? 0.36 : 0.30) * 1.18 * swellSign.scale.y
+      swellSign.position.y = column
     }
     if (sections.score !== undefined) paintScore(sections.score)
     if (lanePlane.visible) {

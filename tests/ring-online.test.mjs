@@ -504,6 +504,19 @@ try {
   assert.deepEqual(JSON.parse(await readFile(join(directory, feedbackFile), "utf8")).answers, answers)
   assert.equal((await post({ ...feedback, answers: { ...answers, ease: "0" } })).status, 400)
   assert.equal((await post({ ...feedback, studyId: "missing" })).status, 400)
+  assert.equal((await post({ ...feedback, id: randomUUID(), answers: { ...answers, fatigue: "6" } })).status, 400)
+  const reflection = { ...record, id: randomUUID(), studyId, kind: "reflection",
+    responses: Array.from({ length: 6 }, (_, i) => ({ intent: String(i), hand: "both", description: "两手合拢" })) }
+  assert.equal((await post(reflection)).status, 201)
+  assert.equal((await post({ ...reflection, responses: [] })).status, 400)
+  const upload = (body, id = reflection.id, type = "video/webm") => fetch(url + "/video/" + id,
+    { method: "POST", headers: { origin, "content-type": type }, body })
+  assert.equal((await upload("x", "invalid")).status, 400)
+  assert.equal((await upload("x", reflection.id, "text/plain")).status, 400)
+  const saved = await upload("first")
+  assert.equal(saved.status, 201)
+  assert.equal((await upload("retry")).status, 201)
+  assert.equal(await readFile(join(directory, (await saved.json()).saved), "utf8"), "first")
 
   const freeGame = { version: 1, kind: "game", id: randomUUID(), startedAt: new Date().toISOString(),
     startAtMs: 10000, durationMs: 1000, finishReason: "returned", hands: { test: "right" },

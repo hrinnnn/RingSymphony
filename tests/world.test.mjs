@@ -122,24 +122,25 @@ width = 1440; height = 900; world.resize()
 console.log('Chamber placement: five pickable performers and clearance around the piano')
 {
   const volume = scene.getObjectByName('Volume cue')
-  const [wall, target, edge, arrow] = volume.children
+  const [wall, target, edge, cursor] = volume.children
   for (const dir of ['up', 'down']) {
-    let lastArrowY
+    let lastCursorY
     for (const progress of [0, 0.5, 1]) {
       const lift = dir === 'up' ? progress : 1 - progress
       world.update(5, new Set(), {
         selected: new Set(), pending: new Map([['flute', 'in']]),
         prompt: { kind: 'swell', parts: 'all', dir, progress, lift },
       })
-      assert.ok(volume.visible && arrow.visible)
+      assert.ok(volume.visible && cursor.visible)
       assert.equal(scene.getObjectByName('Gesture meter').visible, false)
       assert.equal(wall.visible, lift > 0)
       assert.equal(target.visible, progress < 1)
       assert.equal(wall.position.y - wall.scale.y / 2, 0, 'the base of the wall stays fixed')
       assert.equal(wall.position.y + wall.scale.y / 2, edge.position.y)
-      assert.equal(arrow.rotation.z, dir === 'up' ? 0 : Math.PI)
-      if (lastArrowY !== undefined) assert.equal(arrow.position.y > lastArrowY, dir === 'up')
-      lastArrowY = arrow.position.y
+      assert.equal(cursor.geometry.type, 'CircleGeometry', 'the volume cursor is distinct from beat arrows')
+      assert.equal(cursor.position.y, edge.position.y)
+      if (lastCursorY !== undefined) assert.equal(cursor.position.y > lastCursorY, dir === 'up')
+      lastCursorY = cursor.position.y
       if (progress === 1) assert.equal(edge.position.y, target.position.y)
     }
   }
