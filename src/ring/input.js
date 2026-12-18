@@ -1,3 +1,4 @@
+import { createFreePalm } from "./free-palm.js"
 // Connects to a local ring bridge (WebSocket), keeps per-ring clock/role state and turns IMU frames into gestures.
 // Gesture events carry `age`: seconds between the gesture happening and "now", so the game can place it on its own clock.
 import { createBeatDetector, createGravity, createHandDetector } from "./detectors.js"
@@ -41,6 +42,7 @@ function readJson(storage, key, fallback) {
 export function createRingInput({
   url = "ws://127.0.0.1:8787",
   onEvent = () => {},
+  freePalmActive,
   onMotion,
   motionActive = () => true,
   onPreview,
@@ -268,6 +270,7 @@ export function createRingInput({
       lastByHand[side] = lastButtonByHand[side] = null
     }
     ring.hand = hand
+    ring.freePalm = null
     ring.detector = hand ? createLiveDetector(hand) : null
     ring.calibrationDetector = null
     ring.calibrationStart = null
@@ -506,6 +509,14 @@ export function createRingInput({
       : undefined
     const canCuePoint = pointDue && !palmAutomatic ? () => pointDue(ring.hand) : undefined
     const events = ring.detector.push({ t, acc: message.acc, gyr, up: ring.gravity.up }, confirmShortFist, canCuePoint)
+    if (freePalmActive?.() && ring.hand && !palmAutomatic) {
+      ring.freePalm ??= createFreePalm()
+      const candidate = events.find(e => e.type === "palm")
+      const palm = ring.freePalm({ t, acc: message.acc, gyr, up: ring.gravity.up }, candidate)
+      // Keep raw palm windows for tempo arbitration even when volume is suppressed.
+      if (candidate && candidate !== palm) candidate.suppressVolume = true
+      if (palm?.settled) events.push({ ...palm, hand: ring.hand })
+    } else ring.freePalm = null
     if (!capturing && !automatic) previewBeat(ring, t, arrival)
     for (const event of events) {
       const detectionDelayMs = Math.round(Math.max(0, t - event.t) * 1000)
@@ -824,6 +835,7 @@ export function createRingInput({
       try { storage?.setItem(MODE_KEY, mode) } catch { /* storage can be unavailable; the choice then lasts for the session */ }
       const calibration = direction.status(now())
       for (const ring of rings.values()) {
+        ring.freePalm = null
         ring.returnFilter.reset()
         ring.reversalFilter.reset()
         ring.beatPreview = null
@@ -924,6 +936,7 @@ export function createRingInput({
       for (const ring of rings.values()) {
         if (ring.hand === "right") {
           ring.detector = createLiveDetector("right")
+          ring.freePalm = null
           ring.returnFilter.reset(); ring.reversalFilter.reset()
           ring.bias = createGyroBias()
         }
@@ -940,6 +953,7 @@ export function createRingInput({
     // player's own.
     resetGestureState() {
       for (const ring of rings.values()) {
+        ring.freePalm = null
         ring.returnFilter.reset()
         ring.reversalFilter.reset()
         ring.beatPreview = null

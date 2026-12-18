@@ -336,6 +336,7 @@ function renderDevices(now) {
     : "已收到动作数据，可以直接开始。静置和采样检查在后台进行。"
   start.disabled = !ready || !allowsExercise(exercises[exercise.selectedIndex])
   openGame.disabled = !ready
+  byId("tempo-test").disabled = !ready || !bindings.right
   byId("start-study").disabled = !ready || scope.value !== "both"
   if (phase.dataset.action === undefined) phase.textContent = start.disabled ? "等待选定戒指就绪" : "可以开始采集"
   return live
@@ -543,6 +544,28 @@ async function savePending() {
       } else {
         if (data.finishReason !== "complete") detail += " · 部分记录"
         if (data.gaps.length) detail += ` · ${data.gaps.length} 次戒指断流`
+      }
+      if (data.game?.free?.tempo) {
+        const { tempo, samples } = data.game.free
+        const result = byId("tempo-result")
+        const noMusic = !tempo.summary.some(row => row.samples)
+        const fmt = n => n == null ? "—" : n.toFixed(1)
+        result.innerHTML = `<h3>速度跟随 · ${noMusic ? "没有起奏数据，请重录" : tempo.complete ? "已完成" : "部分记录"}</h3>
+          <table><thead><tr><th>目标</th><th>估计</th><th>播放</th><th>平均绝对误差</th><th>稳定用时</th></tr></thead>
+          <tbody>${tempo.summary.map(r => `<tr>${[r.bpm, r.meanEstimate, r.meanMusic, r.musicMae, r.settledSec].map(n => `<td>${fmt(n)}</td>`).join("")}</tr>`).join("")}</tbody></table>
+          <p>速度单位为 BPM。仅统计播放期间。稳定用时为进入目标 ±5 BPM 并持续一秒的起始时间（秒），横线表示无数据或未稳定。</p>`
+        const button = document.createElement("button")
+        button.textContent = "导出本轮速度曲线 CSV"
+        button.onclick = () => {
+          const rows = samples.filter(r => r.testSec != null).map(r => [r.testSec, r.targetBpm, r.bpm, r.musicBpm, r.playing].join(","))
+          const link = document.createElement("a")
+          link.href = URL.createObjectURL(new Blob([["seconds,targetBpm,estimatedBpm,musicBpm,playing", ...rows].join("\n")], { type: "text/csv" }))
+          link.download = `tempo-${data.id}.csv`
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+        }
+        result.append(button)
+        if (tempo.complete) { unloadGame(); result.scrollIntoView({ block: "nearest" }) }
       }
       showSaveStatus(`已保存 ${saved}（${detail}）`)
     }
@@ -1024,10 +1047,23 @@ openGame.addEventListener("click", () => {
   launchGame()
 })
 
-function launchGame() {
+if (new URLSearchParams(location.search).get("tempo") === "1") {
+  document.querySelector("h1").textContent = "速度跟随 · 节拍器测试"
+  byId("game-heading").textContent = "右手跟拍 · 七段变速"
+  byId("game-heading").nextElementSibling.hidden = true
+  openGame.hidden = true
+  for (const id of ["protocol", "start-stage", "start-study"]) byId(id).parentElement.hidden = true
+  for (const id of ["manual-setup", "stage-info", "phase", "progress"]) byId(id).hidden = true
+  byId("tempo-test").textContent = "进入节拍器试听"
+}
+
+byId("tempo-test").addEventListener("click", () => launchGame(true))
+
+function launchGame(tempo = false) {
   studyPanel.hidden = true
   gameHands = selectedHands()
   const params = new URLSearchParams({ capture: "1", ...selectedBindings() })
+  if (tempo === true) params.set("tempo", "1")
   if (study) params.set("task", tasks[study.index])
   if (timeline) params.set("protocol", "paired")
   gamePanel.toggleAttribute("data-guided", Boolean(study))

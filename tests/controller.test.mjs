@@ -671,10 +671,12 @@ assert.equal(world.visual.pointHit, null, 'pointing at the wrong section does no
 clickPart('horn'); tick(horn.time)
 assert.equal(pageHits.at(-1)[1], 'perfect')
 assert.equal(world.visual.pointHit.part, 'horn', 'the right-hand beat and left-hand point both fit the entry')
-const circleCue = canon.cues.find(cue => cue.kind === 'circle')
-tick(circleCue.time)
-assert.match(node('#cue-hint').textContent, /画.*圈/)
-assert.equal(world.visual.prompt.kind, 'circle')
+const reprise = canon.cues.filter(cue => cue.kind === 'cue').at(-1)
+tick(reprise.time - 1)
+assert.ok(world.visual.pointCues.get('violin') > 0 && world.visual.pointCues.get('violin') < 1)
+tick(reprise.time)
+assert.equal(world.visual.prompt.kind, 'point')
+assert.equal(node('#effect').hidden, true)
 const swell = canon.cues.find(cue => cue.kind === 'dynamics')
 const previousRightBeat = canon.cues.findLast(cue =>
   cue.kind === 'beat' && cue.hand !== 'left' && cue.time < swell.time)
@@ -703,9 +705,11 @@ tick(canon.countIn + 8 * canon.meter * canon.beat)
 const beforeCircle = pageHits.length
 gesture('circle', 'right')
 assert.equal(pageHits.length, beforeCircle)
-assert.match(node('#cue-hint').textContent, /左手画一整圈/)
+assert.match(node('#cue-hint').textContent, /现在前指.*小提琴/)
 gesture('circle', 'left')
-assert.equal(pageHits.at(-1)[0].kind, 'circle')
+assert.equal(pageHits.length, beforeCircle)
+gesture('strike', 'left')
+assert.equal(pageHits.at(-1)[0].kind, 'cue')
 assert.equal(pageHits.at(-1)[1], 'perfect')
 ringLive.clear()
 ringLive.add('right')
@@ -977,8 +981,41 @@ assert.deepEqual([...audio.freeRun.open], ['violin'], 'unbuttoned left strike st
 assert.deepEqual(poses.at(-1), ['left', 'point', 'violin'])
 now += 1000
 cameraTo(550, 350, 'right')
+const beforeHover = audio.sectionCommands.length
 gesture('strike', 'right')
-assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: true }, 'after using the selection, right pointing targets the player under the right cursor')
+assert.equal(audio.sectionCommands.length, beforeHover, 'passing a musician cannot start it')
+let dwellClock = performance.now() + 500
+performance.now = () => dwellClock
+for (let i = 0; i < 10; i++) {
+  dwellClock += 100
+  if (i % 3 === 0) gesture('beat', 'right', { dir: 'down' })
+  cameraTo(550, 350, 'right')
+}
+assert.equal(pointDue('right'), false, 'conducting over a musician cannot select it')
+for (let i = 0; i < 12; i++) {
+  dwellClock += 100
+  cameraTo(550, 350, 'right')
+  if (i === 6) assert.ok(world.visual.dwellProgress.get('flute') > 0)
+}
+assert.equal(pointDue('right'), true)
+for (let i = 0; i < 9; i++) {
+  dwellClock += 100
+  cameraTo(220, 350, 'left')
+  cameraTo(550, 350, 'right')
+}
+assert.deepEqual(world.visual.selected, new Set(['violin','flute']))
+cameraTo(220, 350, 'right')
+gesture('strike', 'right')
+assert.deepEqual(audio.sectionCommand, { list: ['flute'], open: true }, 'pointing after drift starts the locked musician')
+tick(0)
+assert.deepEqual(world.visual.selected, new Set(['violin']))
+gesture('palm', 'left', { dir: 'up' })
+for (let i = 0; i < 10; i++) {
+  dwellClock += 100
+  cameraTo(220, 350, 'left')
+}
+assert.equal(world.visual.selected.size, 0, 'holding after a command cannot select twice')
+performance.now = realNow
 
 // Open drags must not select, and a lost hand cancels a loop until its button is released.
 key('Escape')
@@ -1208,7 +1245,14 @@ await freeButton.handlers.click()
 key('f')
 cameraTo(220, 350, 'left')
 cameraTo(550, 350, 'right')
-assert.equal(cutoffDue('right', 0), true, 'hovering a playing musician enables a gentle fist without a button selection')
+assert.equal(cutoffDue('right', 0), false)
+gesture('fist', 'right')
+assert.ok(audio.freeRun.open.has('flute'))
+for (let i = 0; i < 8; i++) {
+  commandNow += 100
+  cameraTo(550, 350, 'right')
+}
+assert.equal(cutoffDue('right', 0), true, 'a dwell enables a gentle fist')
 commandNow += 80
 cameraTo(220, 350, 'right')
 gesture('fist', 'right', { age: 0.08, tier: 'short' })
@@ -1544,11 +1588,12 @@ trackedHands.left = { x: 0.8, y: 0.45, t: circleClock, tracking: 'tracking' }
 tick(0)
 gesture('fist', 'left')
 tick(0)
-assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: false }, 'the empty hand can stop its hover while the other hand has a selection')
+assert.ok(audio.freeRun.open.has('violin'), 'hover alone cannot stop a musician')
 assert.deepEqual(world.visual.selected, new Set(['flute']))
+const beforeEmptyPoint = audio.sectionCommands.length
 circleClock += 0.3
 gesture('strike', 'left')
-assert.deepEqual(audio.sectionCommand, { list: ['violin'], open: true }, 'the empty hand can restart its hover')
+assert.equal(audio.sectionCommands.length, beforeEmptyPoint, 'an empty hand cannot start a hovered musician')
 const ensembleDynamicsBefore = audio.dynamics
 gesture('palm', 'left', { dir: 'up' })
 tick(0)
@@ -1711,7 +1756,6 @@ for (const task of ['pre', 'post']) {
         gesture('beat', hand, { dir: cue.direction, tier: 'strong' })
       }
     } else if (cue.kind === 'cue') gesture('strike', 'left')
-    else if (cue.kind === 'circle') gesture('circle', 'left')
     else if (cue.kind === 'dynamics') gesture('palm', cue.direction === 'up' ? 'right' : 'left', { dir: cue.direction })
     else if (cue.kind === 'cut') gesture('fist', 'right')
   }
@@ -1720,7 +1764,7 @@ for (const task of ['pre', 'post']) {
   assert.equal(game.settings.pairedRun, task)
   assert.equal(game.settings.rule, 'direction')
   assert.equal(game.settings.prompts, 'game')
-  for (const word of ['沿箭头方向挥拍', '现在前指', '左手画一整圈', '抬掌', '压掌', '握拳']) {
+  for (const word of ['沿箭头方向挥拍', '现在前指', '抬掌', '压掌', '握拳']) {
     assert.ok(prompts.some(hint => hint.includes(word)), word)
   }
   const signature = ({ kind, hand, time, direction, until, part, parts }) => ({ kind, hand, time, direction, until, part, parts })
@@ -1812,3 +1856,48 @@ assert.equal(audio.freeStops, priorCutoffs + 1, 'two unbound fists can end the o
 node('#exit').handlers.click()
 assert.deepEqual(messages('finish').at(-1).game.free.actions.filter(a => a.type === 'task-step').map(a => a.step), [1,2,3])
 console.log('Guided user test: isolated scores, ring-only controls, cue outcomes and free goals pass')
+
+// Embedded tempo run: no pointer calibration is possible with a disabled camera.
+{
+  const { startTempoStudy } = await import('../tools/tempo-study.js')
+  nodes.clear()
+  cameraEnabled = false
+  ringLive.add('right')
+  window.location.search = '?capture=1&tempo=1&right=right-device'
+  const list = node('#level-list')
+  Object.defineProperty(list, 'lastElementChild', { get: () => list.children.at(-1) })
+  let clock = 0
+  const clicks = []
+  const ctx = {
+    currentTime: 0,
+    createGain: () => ({ connect() {}, disconnect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} } }),
+    createOscillator: () => ({ frequency: {}, connect: g => g, start: t => clicks.push(t), stop() {} }),
+  }
+  const hud = { show(label) { hud.label = label }, remove() {} }
+  Object.assign(globalThis.__controller, {
+    previewTempo: async () => {}, tempoStudyContext: () => ctx, tempoStudyClock: () => ({ time: clock, musicBpm: null }),
+    startTempoStudy: (...args) => startTempoStudy(...args, hud),
+  })
+  const bindings = Object.keys(globalThis.__controller).join(',')
+  await import('data:text/javascript;base64,' + Buffer.from(`const {${bindings}}=globalThis.__controller;\n${source}\n// tempo capture`).toString('base64'))
+  const [preview, confirm] = list.children
+  confirm.querySelector = makeNode
+  assert.equal(confirm.disabled, true)
+  await preview.handlers.click({ currentTarget: preview })
+  assert.equal(confirm.disabled, false)
+  const starts = audio.freeStarts
+  await confirm.handlers.click()
+  tick(0)
+  assert.match(hud.label, /预备/)
+  gesture('beat', 'right', { dir: 'down' })
+  assert.equal(audio.freeStarts, starts)
+  clock = clicks[4] + 0.01
+  tick(0)
+  assert.match(hud.label, /跟拍  80/)
+  gesture('beat', 'right', { dir: 'down' })
+  assert.equal(audio.freeStarts, starts + 1)
+  clock = 80
+  tick(0)
+  assert.equal(messages('finish').at(-1).game.free.tempo.complete, true)
+  console.log('Tempo capture without camera: confirmation, count-in, first ring beat and completion pass')
+}

@@ -77,6 +77,9 @@ for (const sounding of [false, true]) {
     }
   }
 }
+world.update(0, new Set(), { selected: new Set(), hovered: new Set(['cello']), pending: new Map(), dwellProgress: new Map([['cello', 0.5]]) })
+assert.ok(chamberCello.userData.dwell.visible)
+assert.equal(chamberCello.userData.dwell.geometry.drawRange.count, 48 * 6)
 const handBadge = chamberCello.userData.handBadge
 for (const [owners, label] of [[['left'], 'L'], [['right'], 'R'], [['left', 'right'], 'L · R'], [[], null]]) {
   const handSelections = Object.fromEntries(['left', 'right'].map(hand => [hand, new Set(owners.includes(hand) ? ['cello'] : [])]))
@@ -144,7 +147,20 @@ console.log('Chamber placement: five pickable performers and clearance around th
       if (progress === 1) assert.equal(edge.position.y, target.position.y)
     }
   }
+  for (const dir of ['up', 'down']) {
+    world.update(5, new Set(), {
+      selected: new Set(), pending: new Map(), levelMeter: 0.5,
+      prompt: { kind: 'swell', parts: 'all', dir, progress: 0.5, lift: 0.5 },
+    })
+    const meter = scene.getObjectByName('Gesture meter')
+    assert.ok(meter.visible && Math.abs(meter.position.clone().project(camera).y) < 1)
+    assert.equal(meter.children[1].scale.x, 0.5)
+    const arrow = volume.children.at(-1)
+    assert.ok(arrow.visible && !cursor.visible)
+    assert.equal(arrow.rotation.z, dir === 'down' ? Math.PI : 0)
+  }
   world.update(5, new Set())
+  assert.equal(scene.getObjectByName('Gesture meter').visible, false)
   assert.equal(volume.visible, false, 'a cue cannot leave a wall behind')
 }
 for (const part of ['violin', 'flute']) {

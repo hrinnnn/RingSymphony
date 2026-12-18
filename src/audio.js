@@ -487,3 +487,14 @@ export function transportBeats() {
   if (time < playbackStart) return 0
   return Tone.Transport.getTicksAtTime(time) / Tone.Transport.PPQ
 }
+
+// Read the scheduled tempo at the audible output, including phase corrections.
+export function tempoStudyClock() {
+  const time = audibleTime()
+  return { time, musicBpm: freeSession?.run && playbackStart !== null && time >= playbackStart
+    ? Tone.Transport.bpm.getValueAtTime(time) : null }
+}
+
+export function tempoStudyContext() {
+  return Tone.getContext().rawContext
+}

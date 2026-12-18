@@ -1,3 +1,5 @@
+import { previewTempo, startTempoStudy } from "../tools/tempo-study.js"
+import { tempoStudyClock, tempoStudyContext } from "./audio.js"
 import { createLesson } from "./lesson.js"
 import { displayEffect } from "./effects.js"
 import { startLesson, ensembleResponse, releaseFinale, endFree } from "./audio.js"
@@ -62,6 +64,8 @@ let beatEnergy = 0, directionBonus = 0, streak = 0, bestStreak = 0
 const combo = document.querySelector("#combo")
 const boundHands = captureHands && (captureHands.left || captureHands.right) && captureHands.left !== captureHands.right ? captureHands : null
 let capturedRun = null
+const tempoTest = captureHost && captureParams.get("tempo") === "1"
+let tempoStudy = null
 
 const laneCanvas = document.querySelector("#lane")
 const world = createWorld(view, laneCanvas)
@@ -127,6 +131,8 @@ function selectedParts(hand) {
 
 function clearSelection(hand) {
   if (!hand || openingPoint?.hand === hand) openingPoint = null
+  if (hand) dwellSelection.delete(hand)
+  else dwellSelection.clear()
   sharedSelection.clear()
   if (hand) handSelections[hand].clear()
   else for (const side of FREE_HANDS) handSelections[side].clear()
@@ -139,8 +145,9 @@ function replaceSelection(hand, parts) {
 }
 
 const freeAims = { left: null, right: null }
-const freeHovers = { left: [], right: [] }
-const FREE_HOVER_GRACE = 0.18
+const dwellSelection = new Set()
+const dwell = { left: null, right: null }
+const dwellBlockedUntil = { left: 0, right: 0 }
 const ringLassos = { left: null, right: null }
 const releasedLassos = { left: null, right: null }
 const cameraLassos = { left: createCameraLasso(), right: createCameraLasso() }
@@ -166,7 +173,27 @@ function levelButton(icon, tone, title, detail, tag, onClick) {
   button.addEventListener("click", onClick)
   levelList.append(button)
 }
-if (task) {
+if (tempoTest) {
+  document.querySelector("#home h1").textContent = "速度跟随"
+  document.querySelector("#home .intro").textContent = "确认后先听四拍，看到「跟拍」再用右手每响挥一次。跟随滴答声，左手放松。"
+  levelButton("♪", "var(--mint)", "试听四拍", "先确认能听到节拍、看到四盏灯", "", async event => {
+    const button = event.currentTarget
+    button.disabled = true
+    confirm.disabled = true
+    try {
+      await previewTempo(tempoStudyContext(), tempoStudyClock)
+      confirm.disabled = false
+      confirm.querySelector("small").textContent = "80 → 140 → 80 BPM · 约 70 秒 · 自动保存"
+    } catch {
+      toast("节拍器启动失败，请允许网页播放声音后重试")
+    } finally {
+      button.disabled = false
+    }
+  })
+  levelButton("♫", "var(--gold)", "确认节拍，开始测试", "请先试听四拍", "", beginFree)
+  const confirm = levelList.lastElementChild
+  confirm.disabled = true
+} else if (task) {
   const [title, detail] = {
     explore: ["你会怎样指挥？", "先听一种效果，再按直觉表达两次。用哪只手都可以。乐团会按节拍回应，Get! 表示已采集，本环节不评分。"],
     pre: ["第一次演奏", "跟随《卡农》的箭头和舞台口令指挥。错过一拍也请继续。"],
@@ -196,7 +223,11 @@ if (task) {
   }
 } else {
   STUDIES.forEach((study, i) => levelButton(["♪", "♩", "♬"][i], ["var(--pink)", "var(--sky)", "var(--butter)"][i], study.title, study.blurb, study.tag, () => begin(study)))
-  levelButton("♫", "var(--mint)", "自由指挥 · 萨蒂", "第一号吉诺佩第 · 五声部室内乐<br>挥拍控制速度，点选乐手控制编排", "自由模式", beginFree)
+  levelButton("♫", "var(--mint)", "自由指挥 · 萨蒂", "第一号吉诺佩第 · 五声部室内乐<br>挥拍控制速度，点选乐手控制编排", captureHost ? "自由演奏 · 无节拍器" : "自由模式", beginFree)
+  if (captureHost) levelButton("♪", "var(--gold)", "速度跟随测试", "有声节拍器 · 四拍灯 · 七段变速", "采集", () => {
+    captureParams.set("tempo", "1")
+    window.location.search = captureParams.toString()
+  })
   PIECES.forEach((piece) => levelButton("♪", "var(--gold, #e6c98a)", piece.title, piece.sub, piece.tag, () => beginPiece(piece)))
 }
 
@@ -365,7 +396,8 @@ function setMode(next) {
       confirmedLoops[hand] = null
       clearRingLasso(hand)
       freeAims[hand] = releasedLassos[hand] = null
-      freeHovers[hand].length = 0
+      dwell[hand] = null
+      dwellBlockedUntil[hand] = 0
       handCursors[hand].hidden = true
       palmMarkers[hand].hidden = true
     }
@@ -441,6 +473,10 @@ function markCaptureClock(run) {
 function finishCapture(reason) {
   if (!capturedRun) return
   if (capturedRun.free) sampleFreeCapture(true)
+  if (tempoStudy) {
+    tempoStudy.stop(reason === "complete")
+    tempoStudy = null
+  }
   const game = capturedRun.free || capturedRun.level.mode === "rehearsal" ? { ...capturedRun } : {
     ...capturedRun, counts, cues, performance: { directionBonus, ...capturedRun.performance }, chart: { countIn: chart.countIn, duration: chart.duration, beat: chart.beat },
     report: JSON.parse(gestureLog.toJSON()),
@@ -472,7 +508,7 @@ function sampleFreeCapture(force = false) {
   const receivedAtMs = performance.timeOrigin + performance.now()
   if (!force && receivedAtMs - (free.samples.at(-1)?.receivedAtMs ?? -Infinity) < free.sampleIntervalMs) return
   const mix = freeMix()
-  free.samples.push({ receivedAtMs, beat: Math.max(0, transportBeats()), bpm: conductor.bpm,
+  free.samples.push({ receivedAtMs, ...tempoStudy?.read(), beat: Math.max(0, transportBeats()), bpm: conductor.bpm,
     playing: freePlaying, ending, selection: [...selectedParts()], open: [...(mix?.open ?? [])],
     pending: [...(mix?.pending ?? [])], solo: mix?.solo ?? null,
     hands: Object.fromEntries(FREE_HANDS.map(hand => [hand, freeAims[hand] ? {
@@ -766,7 +802,7 @@ const matchesLasso = (lasso, event) => lasso && lasso.hand === event.hand && las
 const ringEventAt = (age) => performance.now() / 1000 - age
 const cameraPositionActive = () => camera.enabled ?? ['on', 'starting'].includes(camera.status?.().state)
 
-const freeNeedsCentering = () => !freePlaying && freeCenteredAt === null
+const freeNeedsCentering = () => !tempoTest && !freePlaying && freeCenteredAt === null
   && cameraPositionActive() && Boolean(camera.updatePointerCentering)
 
 function clearRingLasso(hand) {
@@ -971,25 +1007,46 @@ function freeStopGesture(event) {
   const at = ringEventAt(event.age)
   if (!canFreeStopGesture(event.hand, at)) return
   const shared = sharedSelection.size > 0
-  const target = hoveredFreePartAt(event.hand, at)
-  if (!target && !selectedParts().size && !FREE_HANDS.some(hand => editingFreeTargets(hand))) {
+  if (!selectedParts().size && !FREE_HANDS.some(hand => editingFreeTargets(hand))) {
     if (unboundFist && unboundFist.hand !== event.hand && Math.abs(unboundFist.at - at) <= 0.26) {
       unboundFist = null
       return stopOrchestra()
     }
     unboundFist = { hand: event.hand, at }
   } else unboundFist = null
-  if (freeStop(event.hand, target)) {
+  if (freeStop(event.hand)) {
     freeCommands[event.hand] = { stoppedUntil: performance.now() / 1000 + 0.25, shared }
   }
 }
 
-function hoveredFreePartAt(hand, at) {
-  // The cursor can move while closing the hand. Use the hover at the impulse,
-  // with a short grace period if the hand slipped off the player's hit area.
-  // Subtracting event age in seconds can round just below the matching frame.
-  const hover = freeHovers[hand]?.findLast(sample => sample.at <= at + 1e-9)
-  return hover && at - hover.at <= FREE_HOVER_GRACE ? hover.part : null
+function advanceDwell(hand, part, now) {
+  const aim = freeAims[hand]
+  const hold = dwell[hand]
+  if (hold?.locked && part === hold.part) return 0
+  if (!part || !aim.fresh || !freeReady || freeNeedsCentering() || ending || tempoTest ||
+      editingFreeTargets(hand) || sharedSelection.size || handSelections[hand].size > 1 ||
+      now < dwellBlockedUntil[hand]) {
+    dwell[hand] = null
+    return 0
+  }
+  const point = aimPixels(hand)
+  const radius = Math.max(16, Math.min(32, aimSize.height * 0.035))
+  if (!hold || hold.part !== part || now - hold.last > 0.22 ||
+      Math.hypot(point.x - hold.x, point.y - hold.y) > radius) {
+    dwell[hand] = { ...point, part, start: now, last: now, frame: aim.cameraFrame, locked: handSelections[hand].has(part) }
+    return 0
+  }
+  if (hold.frame !== aim.cameraFrame) {
+    hold.last = now
+    hold.frame = aim.cameraFrame
+  }
+  const progress = (hold.last - hold.start) / 0.6
+  if (progress < 1) return progress
+  hold.locked = true
+  replaceSelection(hand, [part])
+  dwellSelection.add(hand)
+  recordFreeAction("dwell-select", { hand, parts: [part] })
+  return 0
 }
 
 function editingFreeTargets(hand) {
@@ -1005,9 +1062,7 @@ function freePointDue(hand) {
   if (mode !== "free" || !freeReady || ending || editingFreeTargets(hand)) return false
   if (freePointBlocked(hand, ringEventAt(0))) return false
   const run = freePlaying ? freeMix() : null
-  const selected = selectedParts(hand)
-  const targets = selected.size ? selected : [aimedSection(hand)]
-  for (const part of targets) {
+  for (const part of selectedParts(hand)) {
     if (part && !(run?.pending.get(part)?.open ?? run?.open.has(part))) return true
   }
   return false
@@ -1041,7 +1096,7 @@ function onRing(event) {
     const receivedAtMs = performance.timeOrigin + performance.now()
     capturedRun?.events.push({ ...event, receivedAtMs,
       at: (receivedAtMs - capturedRun.startedAtMs) / 1000 - event.age })
-    if (ending || freeNeedsCentering()) return
+    if (ending || freeNeedsCentering() || (tempoTest && (!tempoStudy || tempoStudy.read().testSec < -0.12))) return
     // A detector can confirm a preparation movement after the prompt changes.
     const onset = ringEventAt(event.age) - (event.timing?.onsetToPeakMs ?? 0) / 1000
     if (freeCenteredAt !== null && onset < freeCenteredAt) return
@@ -1067,6 +1122,8 @@ function onRing(event) {
     const at = ringEventAt(event.age)
     if (at <= (command?.stoppedUntil ?? -Infinity)) return
     if (event.type === "beat") {
+      dwellBlockedUntil[event.hand] = performance.now() / 1000 + 0.35
+      if (!dwell[event.hand]?.locked) dwell[event.hand] = null
       const palm = freePalmWindows[event.hand]
       if (palm && at >= palm.from && at <= palm.until) return
       if (!freePlaying) conductRingBeat(event, at, true)
@@ -1083,15 +1140,14 @@ function onRing(event) {
       // The stop motion also produces acceleration impulses. They must not
       // cancel the stop or restart the selected voices.
       if (editingFreeTargets(event.hand) || freePointBlocked(event.hand, at)) return
-      sampleFreeAim()
-      const target = aimedSection(event.hand)
-      // A forward point needs an explicit group or a musician under this hand.
-      if (selectedParts(event.hand).size || target) pointToStart(event.hand, target)
+      if (selectedParts(event.hand).size) pointToStart(event.hand)
     }
     else if (event.type === "palm") {
       const from = at - (event.timing?.onsetToPeakMs ?? 120) / 1000 - 0.08
       const until = at + 0.06
       const overlaps = (beatAt) => beatAt >= from && beatAt <= until
+      // Late confirmation must not cancel a newer beat.
+      if (event.settled) return playPalm(event.dir, inputNow() - event.age, event.hand, true)
       if (overlaps(lastFreeBeat[event.hand])) return
       if (event.hand === "right" || calibration.ready || snapshot.directionMode === "absolute") {
         freePalmWindows[event.hand] = { from, until }
@@ -1099,7 +1155,7 @@ function onRing(event) {
           const queued = pendingFreeBeats[i]
           if (queued.event.hand === event.hand && overlaps(queued.at)) pendingFreeBeats.splice(i, 1)
         }
-        playPalm(event.dir, inputNow() - event.age, event.hand, true)
+        if (!event.suppressVolume) playPalm(event.dir, inputNow() - event.age, event.hand, true)
       }
       else toast("请先校准左手抬掌/压掌")
     }
@@ -1163,6 +1219,7 @@ const ring = startRing({
   // Do not reuse an earlier player's calibration, direction mode or personal offset.
   storage: pairedRun || (task && captureParams.get("protocol") === "paired") ? null : undefined,
   onGesture: onRing,
+  freePalmActive: () => mode === "free" && freeReady,
   previewDue: ringPreviewDue,
   onPreview: ({ hand, age, dir }) => {
     if (ringPreviewDue(hand, age, dir)) world.pose(hand, "beatPreview", dir)
@@ -1174,9 +1231,7 @@ const ring = startRing({
     if (mode !== "free" || !canFreeStopGesture(hand, at)) return false
     const run = freeMix()
     if (!run) return false
-    const selected = selectedParts(hand)
-    const targets = selected.size ? selected : [hoveredFreePartAt(hand, at)]
-    for (const part of targets) {
+    for (const part of selectedParts(hand)) {
       if (part && (run.open.has(part) || run.pending.has(part))) return true
     }
     return false
@@ -1562,7 +1617,7 @@ async function beginFree() {
   setMode("free")
   beatDots.forEach((dot, i) => { dot.hidden = i >= FREE_METER })
   statusEl.textContent = "加载乐器音色"
-  hintEl.textContent = "点击乐手选中 · 前指起奏 · 握拳停止已选 · 空选时双手同时握拳收束"
+  hintEl.textContent = "停稳 0.6 秒选中 · 前指起奏 · 握拳停止已选 · 空选时双手同时握拳收束"
   world.setLevelHands(false)
   world.showChamber?.(true)
   world.resize()
@@ -1577,7 +1632,8 @@ async function beginFree() {
         ending = false
         if (capturedRun?.free) {
           recordFreeAction("performance-ended")
-          finishCapture("complete")
+          finishCapture(tempoTest ? "interrupted" : "complete")
+          if (tempoTest) { goHome(); return }
         }
         conductor.reset()
         swingEar.reset()
@@ -1587,6 +1643,11 @@ async function beginFree() {
     if (ready === false || mode !== "free" || swingEar !== sessionEar) return
     freeReady = true
     ensureFreeCapture()
+    // Tempo tests use the ring alone. A camera-off session never sets freeCenteredAt.
+    if (tempoTest) {
+      tempoStudy = startTempoStudy(tempoStudyContext(), tempoStudyClock, capturedRun.free)
+      hintEl.textContent = "右手跟随节拍灯 · 左手放松"
+    }
     sampleFreeCapture(true)
   } catch (error) {
     if (mode !== "free" || swingEar !== sessionEar) return
@@ -1600,10 +1661,10 @@ const names = (list) => list.map((part) => PART_INFO[part].name).join("、")
 
 // Two independent ring events can arrive a few frames apart. When both hands
 // have groups ready at rest, collect their opening points onto one downbeat.
-function pointToStart(hand, target) {
+function pointToStart(hand) {
   const now = performance.now() / 1000
   flushOpeningPoint(now)
-  if (freePlaying || !handSelections.left.size || !handSelections.right.size) return freeStart(hand, target)
+  if (freePlaying || !handSelections.left.size || !handSelections.right.size) return freeStart(hand)
   if (!openingPoint) openingPoint = { hand, until: now + OPENING_POINT_GRACE }
   else if (openingPoint.hand !== hand) {
     openingPoint = null
@@ -1618,11 +1679,11 @@ function flushOpeningPoint(now) {
   freeStart(hand)
 }
 
-function freeStart(hand = null, aimedPart = null) {
+function freeStart(hand = null) {
   if (!freeReady || ending || freeNeedsCentering()) return
   ensureFreeCapture()
   const selection = selectedParts(hand)
-  const list = selection.size ? [...selection] : aimedPart ? [aimedPart] : []
+  const list = [...selection]
   if (freePlaying) {
     const changed = queueFreeSections(list, true)
     if (changed.length) {
@@ -1639,6 +1700,7 @@ function freeStart(hand = null, aimedPart = null) {
 }
 
 function startFreePerformance(groups) {
+  if (tempoTest && (!tempoStudy || tempoStudy.read().testSec < -0.12)) return
   conductor.reset()
   dynamics = 1
   const parts = [...new Set(groups.flatMap(group => group.parts))]
@@ -1652,12 +1714,12 @@ function startFreePerformance(groups) {
   recordFreeAction("performance-start", { hand: groups.length === 2 ? "both" : groups[0].hand ?? "left", parts, accepted: freePlaying })
 }
 
-function freeStop(hand = null, hoveredPart = null) {
+function freeStop(hand = null) {
   if (!freePlaying || ending) return false
   // Muting even the last section keeps the score's clock alive. A later entry
   // joins the current bar rather than creating a fresh performance at bar one.
   const selection = selectedParts(hand)
-  const list = selection.size ? [...selection] : hoveredPart ? [hoveredPart] : []
+  const list = [...selection]
   // Selection can be cleared or toggled independently of the motion events.
   // An empty target must never expand a local cutoff to the entire ensemble.
   if (!list.length) {
@@ -1720,7 +1782,7 @@ function freeBeat(direction, hand = "right", at = performance.now() / 1000, stro
   if (!freeReady || ending || freeNeedsCentering()) return
   // The first accepted beat starts the performance. Later beats only conduct it.
   const editingSelection = pointer?.trail || FREE_HANDS.some(side => ringLassos[side])
-  if (!freePlaying && (!stroke || !editingSelection)) freeStart(stroke ? hand : null)
+  if (!freePlaying && !dwellSelection.size && (!stroke || !editingSelection)) freeStart(stroke ? hand : null)
   if (animate) world.pose(hand, "beat", direction || "down")
   if (!freePlaying) return
   const tap = conductor.tap(at)
@@ -1728,6 +1790,7 @@ function freeBeat(direction, hand = "right", at = performance.now() / 1000, stro
   const { bpm } = tap
   if (stroke) setFreeExpression(conductor.stroke(stroke))
   if (bpm !== null) {
+    if (tempoStudy) tempoStudy.hasEstimate = true
     setTempo(bpm, stroke?.age)
     tallyEl.textContent = String(Math.round(bpm))
   }
@@ -1782,6 +1845,14 @@ function freeLoop() {
         lasso.drawn = lasso.trail.length
       }
     }
+  }
+  const hovered = new Set()
+  const dwellProgress = new Map()
+  for (const hand of FREE_HANDS) {
+    const part = freeAims[hand] && aimedSection(hand)
+    if (part) hovered.add(part)
+    const progress = advanceDwell(hand, part, now)
+    if (progress) dwellProgress.set(part, Math.max(progress, dwellProgress.get(part) ?? 0))
   }
   const previewSelection = new Set()
   if (pointer?.trail && hasLassoArea(pointer.trail)) {
@@ -1847,8 +1918,13 @@ function freeLoop() {
     } else if (selectedHint) {
       hint = selectedHint + " · 前指起奏，握拳停止"
     } else if (freePlaying && open.size) {
-      hint = "点选乐手调整声部 · 双手同时握拳全团收束"
+      hint = "停稳 0.6 秒选中 · 前指加入 · 握拳停止"
     }
+  }
+  if (tempoStudy) {
+    const preparing = tempoStudy.read().testSec < 0
+    statusEl.textContent = preparing ? "预备" : freePlaying ? "跟拍中" : "请挥拍"
+    hint = preparing ? "先听四拍，暂不挥手" : "每响一声，右手挥一拍"
   }
   if (centering || (freeReady && !freePlaying && freeCenteredAt !== null) || task === "free") cueHintEl.dataset.handCue = ""
   else delete cueHintEl.dataset.handCue
@@ -1864,21 +1940,15 @@ function freeLoop() {
       solo, ducked: Boolean(run?.solo && open.has(part) && !solo), level: levels[part] }]
   }))
   hud.update(view)
-  const hovered = new Set()
-  const at = ringEventAt(0)
-  for (const hand of FREE_HANDS) {
-    const hover = freeAims[hand] && aimedSection(hand)
-    const history = freeHovers[hand]
-    while (history.length && at - history[0].at > 0.6) history.shift()
-    if (hover) {
-      hovered.add(hover)
-      if (!ringLassos[hand]) history.push({ at, part: hover })
-    }
-  }
   world.update(beats * 60 / FREE_BPM, open, {
-    selected: previewSelection, handSelections, hovered, pending, solo: run?.solo ? new Set([run.solo]) : null, dynamics: currentDynamics(),
+    selected: previewSelection, handSelections, hovered, dwellProgress, pending, solo: run?.solo ? new Set([run.solo]) : null, dynamics: currentDynamics(),
     beatPhase: beats % 1, beatHz: FREE_BPM / 60,
   })
+  if (tempoStudy?.update(freePlaying && tempoStudy.hasEstimate ? conductor.bpm : null)) {
+    finishCapture("complete")
+    goHome()
+    return
+  }
   sampleFreeCapture()
 }
 
@@ -2026,11 +2096,11 @@ function loop() {
     progress,
     lift: soon.direction === "down" ? 1 - progress : progress,
   }
-  const preparing = !prompt && handCue && nextGesture?.kind === "dynamics"
-  const effect = preparing ? nextGesture.direction : prompt?.kind === "swell" ? prompt.dir
-    : prompt?.kind === "circle" ? "select" : prompt?.kind
-  const amount = preparing ? Number(effect === "down") : prompt?.kind === "swell" ? prompt.lift : arrive
-  displayEffect(effect, amount, prompt?.kind === "circle" ? "圈选声部" : "")
+  // Keep the center of the stage clear. Entrance meters are anchored to the players.
+  const meterCue = movingSwell ?? (handCue ? nextGesture : null)
+  const levelMeter = meterCue && ["dynamics", "cut"].includes(meterCue.kind)
+    ? Math.max(0, Math.min(1, 1 - (meterCue.time - now) / gestureLead(meterCue)))
+    : null
   const scoreLine = conductLine(now)
   lane.update(now, chart, world.screenPositions())
   const aimed = aimedSection()
@@ -2041,7 +2111,7 @@ function loop() {
   if (pointFlash && pointFlash.until <= wall) pointFlash = null
   if (missFlash && missFlash.until <= wall) missFlash = null
   world.syncBeats?.(now, cues, beatStep)
-  world.update(now, playing, { selected, pending, pointCues, prompt, score: scoreLine, dynamics: currentDynamics() * (1 + beatEnergy * 0.075), beatPhase, arrive, miss: missFlash, pointHit: pointFlash })
+  world.update(now, playing, { selected, pending, pointCues, prompt, levelMeter, score: scoreLine, dynamics: currentDynamics() * (1 + beatEnergy * 0.075), beatPhase, arrive, miss: missFlash, pointHit: pointFlash })
 }
 
 // In the levels, a hand that has a streaming ring is driven by the ring only; keyboard and mouse take over otherwise.

@@ -758,6 +758,11 @@ export function createWorld(canvas, laneCanvas) {
       }
       arcs.visible = false
       disc.userData.hoverArcs = arcs
+      const timer = mesh(disc, new THREE.RingGeometry(0.56, 0.605, 96), glow(0xffcb63, 1))
+      timer.rotation.z = Math.PI / 2
+      timer.position.z = 0.005
+      timer.castShadow = timer.receiveShadow = timer.visible = false
+      disc.userData.dwell = timer
     }
     disc.visible = !disc.userData.chamber
     disc.renderOrder = 1
@@ -958,6 +963,10 @@ export function createWorld(canvas, laneCanvas) {
   }
   const meter = createMeter("Gesture meter")
   const pointMeters = sectionOrder.map(part => createMeter(`Point cue: ${part}`))
+  const levelArrow = makeArrow()
+  swell.add(levelArrow)
+  levelArrow.scale.setScalar(1.2)
+  for (const point of pointMeters) point.group.scale.set(1.28, 1.3, 1)
   const headScratch = new THREE.Vector3()
   function updateMeter({ group, fill, head }, center, progress) {
     group.visible = true
@@ -1161,7 +1170,11 @@ export function createWorld(canvas, laneCanvas) {
       if (disc.userData.chamber && sections.hovered) {
         disc.material.opacity = playing.has(part) ? 0.42 : 0
         const ring = disc.userData.ring.material
-        ring.color.setHex(0xe7d9bd)
+        const timer = disc.userData.dwell
+        const progress = sections.dwellProgress?.get(part) ?? 0
+        timer.visible = !selected && progress > 0
+        timer.geometry.setDrawRange(0, 6 * Math.round(progress * 96))
+        ring.color.setHex(0xffcb63)
         ring.opacity = selected ? 0.85 : 0
         disc.userData.hoverArcs.visible = sections.hovered.has(part)
         disc.userData.selectionGlow.visible = false
@@ -1353,7 +1366,13 @@ export function createWorld(canvas, laneCanvas) {
       arch.rotation.set(0, 0, 0)
     } else arch.visible = false
     const arrive = Math.min(1, Math.max(0, sections.arrive ?? 0))
-    if (asked && asked.kind !== "point" && asked.kind !== "swell" && asked.kind !== "cut" && shown.length) {
+    if (sections.levelMeter != null && ensemble.length) {
+      const center = ensemble.reduce((v, person) => v.add(person.position), new THREE.Vector3()).multiplyScalar(1 / ensemble.length)
+      center.y = Math.max(...ensemble.map(person => person.position.y)) + HEAD_ORIGIN + HEAD_TOP + 0.8
+      meter.group.scale.set(1.8, 1.3, 1)
+      updateMeter(meter, center, sections.levelMeter)
+    } else if (asked && asked.kind !== "point" && asked.kind !== "swell" && asked.kind !== "cut" && shown.length) {
+      meter.group.scale.setScalar(1)
       const center = shown.reduce((sum, spot) => sum.add(spot), new THREE.Vector3()).multiplyScalar(1 / shown.length)
       center.y += 2.85
       updateMeter(meter, center, arrive)
@@ -1380,6 +1399,10 @@ export function createWorld(canvas, laneCanvas) {
       swellSign.material.color.setHex(complete ? 0xa3edda : 0xffd477)
       edge.material.color.setHex(complete ? 0xa3edda : 0xfff6df)
       swellSign.position.y = column
+      levelArrow.visible = sections.levelMeter != null
+      swellSign.visible = !levelArrow.visible
+      levelArrow.rotation.z = down ? Math.PI : 0
+      levelArrow.position.set(0, 1.15 + 1.65 * clamp01(asked.lift ?? 0), 0.5)
     }
     if (sections.score !== undefined) paintScore(sections.score)
     if (lanePlane.visible) {
