@@ -84,7 +84,8 @@ def gameplay_for(record, origins, aliases):
 def session_for(record, frames, aliases):
     streams, origins = streams_for(record, frames, aliases)
     result = {key: record[key] for key in ("kind", "durationMs", "finishReason")}
-    for key in ("playerId", "wearNote", "dominantHand", "preflight", "forcedHealth", "quality", "studyId", "task"):
+    for key in ("playerId", "wearNote", "dominantHand", "preflight", "forcedHealth", "quality",
+                "studyId", "task", "startTask", "resumeOf", "sessionOffsetMs"):
         if key in record:
             result[key] = record[key]
     result["streams"] = streams
@@ -101,7 +102,7 @@ def session_for(record, frames, aliases):
                 cleaned["timestampBasis"] = "device_uptime"
             result["buttons"].append(cleaned)
     if record["kind"] == "group":
-        for key in ("exercise", "performingHand", "direction", "plannedCount", "trials", "bpm"):
+        for key in ("exercise", "performingHand", "direction", "plannedCount", "trials", "bpm", "effects"):
             if key in record:
                 result[key] = record[key]
         if result["finishReason"] == "complete":

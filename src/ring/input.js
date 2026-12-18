@@ -1,6 +1,8 @@
 // Connects to a local ring bridge (WebSocket), keeps per-ring clock/role state and turns IMU frames into gestures.
 // Gesture events carry `age`: seconds between the gesture happening and "now", so the game can place it on its own clock.
 import { createBeatDetector, createGravity, createHandDetector } from "./detectors.js"
+import { batteryLevel } from "./battery.js"
+import { createRateCheck } from "./power.js"
 import { DIRECTIONS, DIRECTION_NAMES, SAMPLES_PER_DIRECTION, createDirectionCalibration, createReturnFilter, directionFeature, directionFeatureResult } from "./direction.js"
 import { classifyAbsolute, classifyAbsoluteStroke, createReversalFilter, gravityFrame } from "./absolute.js"
 import { createFusion, fuseDirection } from "../camera/fuse.js"
@@ -69,6 +71,13 @@ export function createRingInput({
   const roles = readJson(storage, ROLE_KEY, {})
   let compensation = Number(readJson(storage, COMP_KEY, 0)) || 0
   let socket = null
+  let powerMode = "active"
+  function requestPower(mode) {
+    powerMode = mode
+    if (link.source === "ble" && socket?.readyState === 1) {
+      socket.send?.(JSON.stringify({ cmd: "power", mode }))
+    }
+  }
   let timer = 0
   let closed = false
   let allocatedAt = -Infinity
@@ -281,8 +290,10 @@ export function createRingInput({
       return
     }
     const all = [...rings.values()]
-    const online = all.filter(present).sort((a, b) => (a.address < b.address ? -1 : 1))
-    for (const ring of all) if (!present(ring)) assign(ring, null)
+    // Reserve existing hands and calibration during intentional standby.
+    const retained = ring => present(ring) || (ring.connected && ring.hand && ring.standby)
+    const online = all.filter(retained).sort((a, b) => (a.address < b.address ? -1 : 1))
+    for (const ring of all) if (!retained(ring)) assign(ring, null)
     const held = new Set()
     for (const ring of online) {
       if (ring.hand && !held.has(ring.hand)) held.add(ring.hand)
@@ -313,6 +324,7 @@ export function createRingInput({
     let ring = rings.get(address)
     if (!ring) {
       ring = { address, name, hand: null, detector: null, calibrationDetector: null, calibrationStart: null, returnFilter: createReturnFilter(), reversalFilter: createReversalFilter(), gravity: createGravity(), bias: createGyroBias(), history: [], clock: createClockOffset(), offset: null, frames: 0, rate: 0, rateFrames: 0, rateAt: now(), activity: 0, lastSeen: 0, firstSeen: now(), gaps: 0, lastSeq: null, lastT: null, connected: true, beatPreview: null }
+      ring.rateCheck = createRateCheck()
       rings.set(address, ring)
     }
     if (name) ring.name = name
@@ -363,8 +375,11 @@ export function createRingInput({
 
   function frame(message) {
     const ring = ensure(message.address, message.name)
+    if (!boundRoles && ring.samplingHz != null && ring.samplingHz !== 200) return
     const t = message.timestamp ?? message.local_timestamp
     const arrival = now()
+    ring.rateCheck.push(message, arrival * 1000)
+    ring.standby = false
     if (ring.lastSeen === 0) ring.firstSeen = arrival
     ring.lastSeen = arrival
     ring.frames += 1
@@ -664,14 +679,36 @@ export function createRingInput({
       const seen = new Set()
       for (const item of message.rings ?? []) {
         seen.add(item.address)
-        ensure(item.address, item.name).connected = Boolean(item.connected)
+        const ring = ensure(item.address, item.name)
+        ring.connected = Boolean(item.connected)
+        ring.samplingHz = item.samplingHz
+        ring.charging = Boolean(item.charging)
+        if (!ring.connected || ring.samplingHz === 0 || (!boundRoles && ring.samplingHz != null && ring.samplingHz !== 200)) {
+          ring.rateCheck.reset()
+          ring.standby = ring.connected && !ring.charging
+          if (ring.connected) {
+            ring.lastSeen = 0
+            ring.rateAt = now()
+            ring.rateFrames = ring.rate = 0
+          }
+          ring.lastSeq = null
+        }
+        ring.battery = ring.connected ? batteryLevel(item) : null
       }
-      for (const ring of rings.values()) if (!seen.has(ring.address)) ring.connected = false
+      for (const ring of rings.values()) if (!seen.has(ring.address)) {
+        ring.rateCheck.reset()
+        ring.connected = false
+        ring.battery = null
+      }
       allocate()
     } else if (message.type === "bridge") {
       link.studio = message.source !== "ble" && Boolean(message.tcp)
+      if (message.tcp === false) for (const ring of rings.values()) ring.battery = null
       link.reconnecting = Boolean(message.reconnecting)
-      if (message.source === "ble") link.source = "ble"
+      if (message.source === "ble") {
+        link.source = "ble"
+        requestPower(powerMode)
+      }
       else delete link.source
     }
   }
@@ -716,7 +753,10 @@ export function createRingInput({
     link.open = link.studio = link.reconnecting = false
     delete link.source
     for (const ring of rings.values()) {
+      ring.rateCheck.reset()
+      ring.samplingHz = undefined
       ring.connected = false
+      ring.battery = null
       assign(ring, null)
     }
   }
@@ -751,6 +791,8 @@ export function createRingInput({
 
   return {
     setCausalModel(model) { classifier = createCausalClassifier(model) },
+    requestPower,
+    calibrating: () => Boolean(automatic || palmAutomatic || direction.status(now()).pending),
     connect,
     reconnect() {
       closed = false
@@ -947,6 +989,10 @@ export function createRingInput({
             // against ring events, which carry device time.
             offset: ring.offset,
             transportConnected: ring.connected,
+            samplingHz: ring.samplingHz,
+            charging: ring.charging,
+            rateReady: ring.connected && ring.rateCheck.ready(t * 1000),
+            battery: ring.connected ? ring.battery ?? null : null,
             connected: present(ring),
             rate: present(ring) ? ring.rate : 0,
             activity: ring.activity,

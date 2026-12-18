@@ -929,6 +929,7 @@ export function createWorld(canvas, laneCanvas) {
     mat.toneMapped = false
   }
   const flyers = Array.from({ length: 12 }, () => makeArrow(true))
+  const beatDisc = new THREE.CircleGeometry(0.29, 32)
   const swell = new THREE.Group()
   swell.name = "Volume cue"
   swell.visible = false
@@ -990,7 +991,9 @@ export function createWorld(canvas, laneCanvas) {
       aura.material.opacity = 0.5 + 0.4 * progress
     }
   }
-  function syncBeats(now, cues = [], beat = 0.6) {
+  function syncBeats(now, cues = [], beat = 0.6, neutral = false, pulse = 0) {
+    hitGlow.material.opacity = 0.16 + 0.75 * pulse
+    hitGlow.scale.y = 1 + 1.5 * pulse
     for (const group of flyers) group.visible = false
     const lead = Math.max(0.25, beat) * 2.75
     const visible = (cues || []).filter((cue) => cue.kind === "beat" && cue.direction && cue.time - now < lead && now <= cue.time)
@@ -1005,7 +1008,10 @@ export function createWorld(canvas, laneCanvas) {
       for (const hand of beatHands(cue)) {
         if (slot >= flyers.length) break
         const remain = cue.time - now
-        placeArrow(flyers[slot], hand, remain, lead, cue.direction, slot, highlight)
+        const flyer = flyers[slot]
+        flyer.children[0].geometry = flyer.children[1].geometry = neutral ? beatDisc : arrowGeo
+        placeArrow(flyer, hand, remain, lead, cue.direction, slot, highlight)
+        if (neutral) flyer.position.x = 0
         slot += 1
       }
     }
@@ -1213,7 +1219,9 @@ export function createWorld(canvas, laneCanvas) {
       const direction = state.direction
       let rz = 0
 
-      if (gesture === "beat" || gesture === "beatPreview") {
+      if (sections.demoPalm === (index ? "right" : "left") && asked?.kind === "swell") {
+        rest.y += 0.24 * (asked.lift - 0.5)
+      } else if (gesture === "beat" || gesture === "beatPreview") {
         const stroke = gesture === "beat" ? ictus(u) : 0.18 * smooth(u / 0.3) * (1 - smooth((u - 0.55) / 0.45))
         if (direction === "down" || direction === "up") {
           rest.y += (direction === "up" ? 1 : -1) * 0.14 * stroke
@@ -1230,7 +1238,7 @@ export function createWorld(canvas, laneCanvas) {
         rest.y += 0.06 * reach
         rest.z -= (levelHands ? 0.05 : 0.17) * reach
         if (state.aimX !== undefined && !levelHands) rest.x += (state.aimX - rest.x) * reach
-      } else if (gesture === "circle" && !levelHands) {
+      } else if (gesture === "circle") {
         const angle = smooth(u) * 2 * Math.PI
         const side = index ? -1 : 1
         rest.x += side * 0.13 * Math.sin(angle)
@@ -1419,7 +1427,6 @@ export function createWorld(canvas, laneCanvas) {
   }
   const poseDurations = { beat: 0.30, beatPreview: 0.20, palm: 0.6, point: 0.9, circle: 0.92, fist: 0.8 }
   function pose(which, gesture, detail) {
-    if (levelHands && gesture === "circle") return
     const state = handStates[which === "right" ? 1 : 0]
     const now = performance.now() / 1000
     if (gesture === "beatPreview" && now < state.until) return

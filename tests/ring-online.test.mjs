@@ -14,6 +14,7 @@ import { createClockOffset, createGyroBias } from "../src/ring/signal.js"
 import { createCaptureHealth, summarizeCapture } from "../tools/capture-quality.js"
 import { timedTrials } from "../tools/capture-metronome.js"
 import { captureStorage } from "../tools/capture-storage.mjs"
+import { createStudyRecording } from "../tools/study-recording.js"
 
 const up = [0, 0, 1]
 const rest = [0, 0, 9.81]
@@ -40,7 +41,7 @@ const button = { type: "button", address: "L", seq: 9, timestamp: 2.02, event: 2
   assert.equal(input.snapshot().link.open, true, 'a late close from an old socket cannot reset the replacement')
   sockets[1].receive({ type: 'bridge', source: 'ble' })
   input.reconnect()
-  assert.deepEqual(sockets[1].sent, [{ cmd: 'reconnect' }], 'an open BLE bridge receives an actual device reconnect request')
+  assert.deepEqual(sockets[1].sent, [{ cmd: 'power', mode: 'active' }, { cmd: 'reconnect' }], 'BLE requests full rate and can still reconnect')
   assert.equal(sockets.length, 2)
   assert.equal(input.snapshot().link.reconnecting, true)
   sockets[1].receive({ type: 'status', rings: [{ address: 'R', connected: true }] })
@@ -51,9 +52,17 @@ const button = { type: "button", address: "L", seq: 9, timestamp: 2.02, event: 2
   input.reconnect()
   assert.equal(sockets.length, 3, 'a failed reconnect command falls back to replacing the socket')
   assert.ok(sockets[1].closed)
+  input.requestPower('sleep')
+  sockets[2].open()
+  sockets[2].receive({ type: 'bridge', source: 'ble' })
+  assert.deepEqual(sockets[2].sent, [{ cmd: 'power', mode: 'sleep' }])
   input.close()
   input.reconnect()
   assert.equal(sockets.length, 4, 'manual reconnect can reopen a closed input')
+  sockets[3].open()
+  sockets[3].receive({ type: 'bridge', tcp: true })
+  input.requestPower('active')
+  assert.deepEqual(sockets[3].sent, [], 'Studio receives no power commands')
   input.close()
 }
 function motionReplay(rotate) {
@@ -517,6 +526,47 @@ try {
   assert.equal(saved.status, 201)
   assert.equal((await upload("retry")).status, 201)
   assert.equal(await readFile(join(directory, (await saved.json()).saved), "utf8"), "first")
+
+  const sessionId = randomUUID()
+  const voice = (key, body, type = "audio/webm") => fetch(url + "/interview/" + sessionId + "/" + key,
+    { method: "POST", headers: { origin, "content-type": type }, body })
+  const firstAnswer = await voice("strategy", "voice-data")
+  assert.equal(firstAnswer.status, 201)
+  const filePath = (await firstAnswer.json()).saved
+  assert.equal(filePath, `studies/${sessionId}/answer-strategy.webm`)
+  assert.equal((await voice("strategy", "voice-data")).status, 201)
+  assert.equal((await voice("strategy", "changed")).status, 409)
+  assert.equal((await voice("unknown", "bad")).status, 400)
+  assert.equal((await voice("agency", "bad", "video/webm")).status, 400)
+  assert.equal(await readFile(join(directory, filePath), "utf8"), "voice-data")
+  const session = { version: 1, id: sessionId, studyId: sessionId, playerId: "example", hands: { A: "left", B: "right" },
+    kind: "session", startedAt: new Date().toISOString(), startAtMs: 1000, durationMs: 4000, finishReason: "complete", frames: [] }
+  let fail = true
+  const timeline = createStudyRecording(session, () => 5000, async (path, init) => {
+    const response = await fetch(origin + path, { ...init, headers: { ...init.headers, origin } })
+    if (fail) { fail = false; throw new Error("lost response") }
+    return response
+  })
+  timeline.mark("consent")
+  timeline.appendVideo(new Blob(["first"]))
+  timeline.appendVideo(new Blob(["next"]))
+  timeline.push({ type: "imu", address: "A" }, 1020)
+  timeline.push({ type: "imu", address: "C" }, 1030)
+  timeline.mark("interview")
+  timeline.push({ type: "button", address: "B" }, 5000)
+  await assert.rejects(timeline.save())
+  await timeline.save()
+  assert.equal((await post(session)).status, 201)
+  const folder = join(directory, "studies", sessionId)
+  const manifest = JSON.parse(await readFile(join(folder, "session.json"), "utf8"))
+  assert.equal(manifest.markers.at(-1).atMs, 4000)
+  assert.equal(manifest.chunks, 1)
+  assert.equal(await readFile(join(folder, "hands.webm"), "utf8"), "firstnext")
+  const stream = (await readFile(join(folder, "stream-00000.jsonl"), "utf8")).trim().split("\n").map(JSON.parse)
+  assert.deepEqual(stream.map(e => [e.hand, e.receivedMs]), [["left",20],["right",4000]])
+  const badSlice = await fetch(url + "/study-video/" + sessionId + "/99",
+    { method: "POST", headers: { origin, "content-type": "video/webm" }, body: "late" })
+  assert.equal(badSlice.status, 409)
 
   const freeGame = { version: 1, kind: "game", id: randomUUID(), startedAt: new Date().toISOString(),
     startAtMs: 10000, durationMs: 1000, finishReason: "returned", hands: { test: "right" },

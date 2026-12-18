@@ -1,10 +1,11 @@
-import { link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { createWriteStream } from "node:fs"
 import { pipeline } from "node:stream/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { validRingButton } from "../src/ring/buttons.js"
 import { rememberGroup } from "./capture-groups.js"
+import { interviewQuestions } from "./study-plan.js"
 
 const DIRECTORY = fileURLToPath(new URL("../../output/ringsymphony-captures/", import.meta.url))
 const ENDPOINT = "/api/capture"
@@ -48,6 +49,12 @@ function valid(record) {
   if (record.buttons !== undefined && (!Array.isArray(record.buttons) || !record.buttons.every(button =>
     validRingButton(button) && Object.hasOwn(record.hands, button.address) &&
     record.hands[button.address] === button.hand && Number.isInteger(button.receivedMs) && button.receivedMs >= 0))) return false
+  if (record.kind === "timeline" || record.kind === "session") {
+    if (record.id !== record.studyId || !record.playerId) return false
+    return record.kind === "timeline" ? Number.isSafeInteger(record.chunk) && record.chunk >= 0 &&
+      record.frames.every(frame => ["button","imu"].includes(frame?.type) && Number.isFinite(frame.receivedMs))
+      : Array.isArray(record.markers) && Number.isSafeInteger(record.chunks) && record.chunks >= 0
+  }
   if (record.kind === "feedback") {
     const answers = record.answers
     return UUID.test(record.studyId) && record.playerId && record.frames.length === 0 &&
@@ -81,6 +88,21 @@ function groupSummary(record, file) {
 }
 
 async function save(directory, record) {
+  if (record.kind === "timeline" || record.kind === "session") {
+    const folder = "studies/" + record.id
+    const name = record.kind === "session" ? "session.json" : "stream-" + String(record.chunk).padStart(5, "0") + ".jsonl"
+    const content = record.kind === "session" ? json(record) : record.frames.map(frame => JSON.stringify(frame) + "\n").join("")
+    const parent = join(directory, folder)
+    await mkdir(parent, { recursive: true })
+    const temp = await mkdtemp(join(parent, ".saving-"))
+    try {
+      await writeFile(join(temp, name), content)
+      await link(join(temp, name), join(parent, name)).catch(error => { if (error.code !== "EEXIST") throw error })
+      return folder + "/" + name
+    } finally {
+      await rm(temp, { recursive: true, force: true })
+    }
+  }
   const timestamp = new Date(record.startedAt).toISOString().replace(/[:.]/g, "-")
   const suffix = `${timestamp}-${record.id}`
   const folder = ["feedback","reflection"].includes(record.kind) ? "feedback" : record.kind === "group" ? "groups" : "games"
@@ -121,35 +143,74 @@ async function save(directory, record) {
   return location
 }
 
-async function saveReference(req, res, directory, id) {
+async function saveReference(req, res, directory, suffix, audio = false) {
+  const [id, key, ...extra] = suffix.split("/")
   const length = Number(req.headers["content-length"])
-  if (!UUID.test(id) || req.headers["content-type"] !== "video/webm" || !Number.isSafeInteger(length) ||
-      length < 1 || length > 96 * 1024 * 1024) return send(res, 400, { error: "视频格式或大小无效" })
-  const parent = join(directory, "video")
+  const type = req.headers["content-type"]
+  const extension = new Map([["audio/webm","webm"],["audio/ogg","ogg"],["audio/mp4","m4a"]]).get(type)
+  const format = audio ? extension && interviewQuestions.some(([k]) => k === key) : type === "video/webm" && key === undefined
+  if (!UUID.test(id) || extra.length || !format || !Number.isSafeInteger(length) ||
+      length < 1 || length > (audio ? 12 : 96) * 1024 * 1024) return send(res, 400, { error: "音视频格式或大小无效" })
+  const folder = audio ? "studies/" + id : "video"
+  const parent = join(directory, folder)
   await mkdir(parent, { recursive: true })
   const temp = await mkdtemp(join(parent, ".saving-"))
-  const name = id + ".webm"
+  const name = audio ? `answer-${key}.${extension}` : id + ".webm"
   try {
     const path = join(temp, name)
     await pipeline(req, createWriteStream(path))
     // Publish an immutable file. Retrying a lost response cannot overwrite the original.
-    await link(path, join(parent, name)).catch(error => { if (error.code !== "EEXIST") throw error })
-    return send(res, 201, { saved: "video/" + name })
+    const target = join(parent, name)
+    try { await link(path, target) }
+    catch (error) {
+      if (error.code !== "EEXIST") throw error
+      if (audio && !(await readFile(target)).equals(await readFile(path))) return send(res, 409, { error: "录音已存在" })
+    }
+    return send(res, 201, { saved: folder + "/" + name })
   } finally {
     await rm(temp, { recursive: true, force: true })
   }
+}
+
+// MediaRecorder timeslices form one WebM. Only append the next slice, never restart the encoder.
+async function appendStudyVideo(req, res, directory, suffix) {
+  const [id, offsetText, ...rest] = suffix.split("/")
+  const offset = Number(offsetText)
+  const length = Number(req.headers["content-length"])
+  if (!UUID.test(id) || rest.length || !/^\d+$/.test(offsetText) || !Number.isSafeInteger(offset) ||
+      req.headers["content-type"] !== "video/webm" || !Number.isSafeInteger(length) || length < 1 || length > MAX_BYTES)
+    return send(res, 400, { error: "录像分段无效" })
+  const folder = join(directory, "studies", id)
+  await mkdir(folder, { recursive: true })
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const body = Buffer.concat(chunks)
+  const file = await open(join(folder, "hands.webm"), "a+")
+  try {
+    const { size } = await file.stat()
+    if (size !== offset) {
+      // A response can be lost after a successful append.
+      if (size !== offset + length) return send(res, 409, { error: "录像分段不连续" })
+      const last = Buffer.alloc(length)
+      await file.read(last, 0, length, offset)
+      if (!last.equals(body)) return send(res, 409, { error: "录像分段不匹配" })
+    } else await file.writeFile(body)
+    return send(res, 201, { bytes: offset + length })
+  } finally { await file.close() }
 }
 
 export function captureStorage(directory = DIRECTORY) {
   const summaries = new Map()
   function configure(server) {
     server.middlewares.use(async (req, res, next) => {
-      const video = req.url.startsWith(ENDPOINT + "/video/")
-      if (req.url !== ENDPOINT && !video) return next()
+      const studyVideo = req.url.startsWith(ENDPOINT + "/study-video/")
+      const audio = req.url.startsWith(ENDPOINT + "/interview/")
+      const media = studyVideo || audio || req.url.startsWith(ENDPOINT + "/video/")
+      if (req.url !== ENDPOINT && !media) return next()
       const host = req.headers.host
       if (!LOOPBACK.has(req.socket.remoteAddress) || !LOCAL_HOST.test(host ?? "")) return send(res, 403, { error: "采集仅接受本机页面" })
       try {
-        if (req.method === "GET" && !video) {
+        if (req.method === "GET" && !media) {
           await Promise.all(["groups", "games"].map((folder) => mkdir(join(directory, folder), { recursive: true })))
           const groups = await readdir(join(directory, "groups"))
           const completed = new Map()
@@ -171,7 +232,9 @@ export function captureStorage(directory = DIRECTORY) {
         }
         if (req.method !== "POST") return send(res, 405, { error: "无法处理此请求" })
         if (req.headers.origin !== `http://${host}` && req.headers.origin !== `https://${host}`) return send(res, 403, { error: "请从本机采集页保存" })
-        if (video) return await saveReference(req, res, directory, req.url.slice((ENDPOINT + "/video/").length))
+        if (studyVideo) return await appendStudyVideo(req, res, directory, req.url.slice((ENDPOINT + "/study-video/").length))
+        if (audio) return await saveReference(req, res, directory, req.url.slice((ENDPOINT + "/interview/").length), true)
+        if (media) return await saveReference(req, res, directory, req.url.slice((ENDPOINT + "/video/").length))
         if (req.headers["content-type"] !== "application/json") return send(res, 415, { error: "记录格式无效" })
         const record = await readRecording(req)
         if (!valid(record)) return send(res, 400, { error: "记录无效或超出单次保存大小" })

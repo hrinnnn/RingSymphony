@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>RingSymphony · 戒指动作采集</title>
+    <link rel="stylesheet" href="/src/ring/battery.css">
     <style>
       :root { color-scheme: dark; font: 16px/1.6 system-ui, sans-serif; background: #11151d; color: #f3ead8; }
       body { width: min(680px, calc(100% - 32px)); margin: 6vh auto; }
@@ -40,6 +41,12 @@
       #manual-setup { margin-top: 18px; }
       #manual-setup summary { cursor: pointer; color: #c1cbd4; }
       #start-study { padding: 12px 22px; }
+      .participant { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; margin: 4px 0 12px; }
+      .participant #player-id { margin: 0; }
+      #stage-picker { width: min(410px, 82vw); background: #192330; color: #f3ead8; border: 1px solid #827052; padding: 24px; border-radius: 10px; }
+      #stage-picker::backdrop { background: #060911bb; }
+      #study-change, #game-change, #stage-cancel, #next-player { background: transparent; color: #edcf93; }
+      #study-step, #game-status, #stage-info { overflow-wrap: anywhere; }
       body:has(#study:not([hidden]), #game-panel:not([hidden])) { overflow: hidden; }
       #study #reference button { margin: 4px; font-size: 14px; }
       #reference { margin: 10px auto; padding: 16px; background: #171e27; }
@@ -50,8 +57,29 @@
       #study progress[hidden] { display: none; }
       #study button { padding: 10px 24px; margin: 8px; }
       #study-exit, #close-game { background: transparent; color: #d2c6ad; }
-      #feedback { text-align: left; }
-      #feedback textarea { font: inherit; width: 100%; box-sizing: border-box; background: #11151d; padding: 8px; margin: 4px 0 12px; }
+      #feedback, #round-review, #interview { text-align: left; }
+      #study textarea { font: inherit; width: 100%; box-sizing: border-box; background: #11151d; padding: 8px; margin: 4px 0 12px; }
+      #interview fieldset { min-width: 0; }
+      #question { font-size: 19px; display: block; margin-bottom: 14px; }
+      #voice-box { padding: 12px; border-radius: 8px; background: #10151e; margin-bottom: 14px; }
+      #voice-box audio { width: 100%; height: 40px; }
+      #voice-box button { margin: 4px 10px 6px 0; }
+      #voice-status { color: #c1cbd4; font-size: 14px; }
+      #voice-toggle[data-active="true"] { background: #ff987d; }
+      #voice-delete { background: transparent; color: #ffbbab; }
+      #study:has(#interview:not([hidden])) > div { padding: 10px 0; }
+      #study:has(#interview:not([hidden])) h2 { font-size: 26px; margin: 5px 0; }
+      #study:has(#interview:not([hidden])) p { margin-bottom: 6px; }
+      #interview { padding: 14px; margin: 10px 0; }
+      #interview textarea { margin-bottom: 0; }
+      #interview legend { color: #ffda8d; padding: 0 6px; }
+      #study-live { color: #9fe6aa; font-size: 14px; }
+      #capture-power { position: sticky; top: 8px; z-index: 2; float: right; margin: 6px 0 8px 10px; }
+      body:has(#game-panel:not([hidden])) #capture-power { display: none; }
+      body:has(#study:not([hidden])) #capture-power { position: fixed; right: 14px; }
+      @media (max-width: 1050px) {
+        #study:not([hidden]) { padding-top: 46px; }
+      }
       .rating { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 4px 0 16px; }
       .rating label { width: auto; cursor: pointer; padding: 4px; }
       #game-panel[data-guided] #save-game, #game-panel[data-guided] #game-button-status { display: none; }
@@ -68,6 +96,7 @@
     </style>
   </head>
   <body>
+    <div class="ring-power" id="capture-power" aria-label="戒指电量"><span data-side="left"></span><span data-side="right"></span></div>
     <h1>戒指动作采集</h1>
     <p id="status" role="status">正在连接本机戒指桥接…</p>
     <p id="button-status" class="muted" role="status" hidden></p>
@@ -86,15 +115,27 @@
       <p><button id="swap-hands" type="button" disabled>交换左右</button></p>
       <fieldset>
         <legend>采集前检查</legend>
-        <p class="muted">选定戒指后，双手放在桌面静置 3 秒，再等满 5 秒采样检查。</p>
+        <p class="muted">选好戒指、填好编号，收到动作数据即可开始。采样和静置检查仅作提示，建议开始前静置 3 秒。</p>
         <p><button id="check-still" type="button">重新检测静置零偏</button></p>
         <p id="health-message"></p>
-        <label><input id="force-health" type="checkbox"> 仍要强制录制</label>
       </fieldset>
-      <label>佩戴者 ID <input id="player-id" type="text" required maxlength="64" placeholder="例如 P01"></label>
+      <label for="player-id">参与者编号 · 每人一个，续测用原编号</label>
+      <div class="participant">
+        <input id="player-id" list="participants" type="text" required maxlength="64" autocomplete="off" placeholder="输入编号或选择已有编号，如 P001">
+        <datalist id="participants"></datalist>
+        <button type="button" id="next-player">下一位 · 自动编号</button>
+      </div>
       <label>佩戴姿态 / 备注 <input id="wear-note" type="text" maxlength="240" placeholder="例如食指常规 / 旋转 90 度"></label>
       <label>惯用手 <select id="dominant-hand"><option value="">未填</option><option value="right">右手</option><option value="left">左手</option><option value="both">双手</option></select></label>
-      <p><button type="button" id="start-study" disabled>开始用户测试</button>　双戒指 · 自然手势、关卡、自由指挥和反馈</p>
+      <label>用户测试方案
+        <select id="protocol">
+          <option value="paired">教程前后对比 · 两次演奏《卡农》全动作关卡</option>
+          <option value="full">分项识别测试 · 单手、双手与自由指挥</option>
+        </select>
+      </label>
+      <label>从哪个阶段开始<select id="start-stage"></select></label>
+      <p class="muted" id="stage-info" role="status"></p>
+      <p><button type="button" id="start-study" disabled>开始用户测试</button>　需要两枚戒指</p>
       <details id="manual-setup">
       <summary>研究人员 · 单组采集设置</summary>
       <label>本组动作 <select id="exercise"></select></label>
@@ -128,16 +169,37 @@
     <div id="study" hidden>
       <div>
         <p id="study-step"></p>
+        <p id="study-live" hidden>双手戒指记录中</p>
         <h2 id="study-title" aria-live="polite"></h2>
         <p id="study-detail"></p>
         <div id="reference" hidden>
           <label><input type="checkbox" id="reference-opt"> 我同意额外录制手部视频，供研究组核对实际动作（可选）</label>
-          <small>只录任务期间的无声画面，保存在本机。请把摄像头对准双手，避开脸和旁人。取消勾选即可关闭，拒绝不影响参与。</small>
+          <small id="video-scope"></small>
           <p id="reference-status" role="status"></p>
           <video id="hand-preview" muted autoplay playsinline hidden></video>
         </div>
         <span id="intent-timer"></span>
         <progress id="study-progress" max="1" value="0" hidden></progress>
+        <form id="round-review" hidden>
+          <div id="round-ratings"></div>
+          <button type="submit">继续</button>
+        </form>
+        <form id="interview" hidden>
+          <fieldset>
+            <legend id="question-number"></legend>
+            <span id="question"></span>
+            <div id="voice-box">
+              <button type="button" id="voice-toggle">● 开始录音</button>
+              <button type="button" id="voice-delete" hidden>删除录音</button>
+              <span id="voice-status" role="status"></span>
+              <audio id="voice-play" controls hidden aria-label="试听本题录音"></audio>
+            </div>
+            <label>文字回答或补充（选填）
+              <textarea id="answer" rows="2" maxlength="600" placeholder="可以只录音，也可以只打字或跳过"></textarea>
+            </label>
+          </fieldset>
+          <button type="submit" id="interview-next">下一题</button>
+        </form>
         <form id="reflections" hidden>
           <div id="descriptions"></div>
           <button type="submit">保存我的做法，进入彩排</button>
@@ -152,20 +214,33 @@
         </form>
         <button id="study-action" type="button">开始</button>
         <button id="study-save" type="button" hidden>重试保存</button>
+        <button id="study-change" type="button" hidden>切换阶段</button>
         <button id="study-exit" type="button">退出测试</button>
       </div>
     </div>
     <div id="game-panel" hidden>
       <div class="game-bar">
         <button id="close-game" type="button">返回采集</button>
+        <button id="game-change" type="button" hidden>切换阶段</button>
         <span id="game-status" role="status"></span>
         <span id="reference-live" hidden>● 手部录像中</span>
+        <span id="record-warning" role="status" style="color:#ffb59c"></span>
         <span id="game-button-status" role="status" hidden></span>
         <span id="save-game" role="status"></span>
         <button id="retry-game-save" type="button" hidden>重试保存</button>
         <button id="next-task" type="button" hidden>下一项</button>
       </div>
     </div>
+    <dialog id="stage-picker" aria-labelledby="stage-title">
+      <h2 id="stage-title">切换实验阶段</h2>
+      <p id="stage-current"></p>
+      <label>继续位置<select id="jump-stage"></select></label>
+      <p class="muted">选当前阶段可重试。已录数据会保留，未提交的表单可能丢失。切换期间仍在计时和记录。</p>
+      <div class="actions">
+        <button id="stage-confirm" type="button">从这里继续</button>
+        <button id="stage-cancel" type="button">取消</button>
+      </div>
+    </dialog>
     <script type="module" src="./gesture-capture.js"></script>
   </body>
 </html>

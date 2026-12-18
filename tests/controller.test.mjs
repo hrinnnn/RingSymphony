@@ -671,9 +671,10 @@ assert.equal(world.visual.pointHit, null, 'pointing at the wrong section does no
 clickPart('horn'); tick(horn.time)
 assert.equal(pageHits.at(-1)[1], 'perfect')
 assert.equal(world.visual.pointHit.part, 'horn', 'the right-hand beat and left-hand point both fit the entry')
-assert.ok(canon.cues.every(cue => cue.kind !== 'circle'), 'levels no longer ask for circles')
-tick(canon.countIn + 8 * canon.meter * canon.beat)
-assert.doesNotMatch(node('#cue-hint').textContent, /画圈/, 'the old circle passage keeps ordinary conducting')
+const circleCue = canon.cues.find(cue => cue.kind === 'circle')
+tick(circleCue.time)
+assert.match(node('#cue-hint').textContent, /画.*圈/)
+assert.equal(world.visual.prompt.kind, 'circle')
 const swell = canon.cues.find(cue => cue.kind === 'dynamics')
 const previousRightBeat = canon.cues.findLast(cue =>
   cue.kind === 'beat' && cue.hand !== 'left' && cue.time < swell.time)
@@ -700,10 +701,12 @@ assert.equal(node('#session-title').textContent, PIECES[0].title, 'retry reopens
 ringLive.add('left')
 tick(canon.countIn + 8 * canon.meter * canon.beat)
 const beforeCircle = pageHits.length
-gesture('circle', 'left')
 gesture('circle', 'right')
-assert.equal(pageHits.length, beforeCircle, 'ring circles do not score level actions')
-assert.doesNotMatch(node('#cue-hint').textContent, /画圈/)
+assert.equal(pageHits.length, beforeCircle)
+assert.match(node('#cue-hint').textContent, /左手画一整圈/)
+gesture('circle', 'left')
+assert.equal(pageHits.at(-1)[0].kind, 'circle')
+assert.equal(pageHits.at(-1)[1], 'perfect')
 ringLive.clear()
 ringLive.add('right')
 tick(cut.time - 1.05)
@@ -1690,6 +1693,43 @@ async function openGuided(task) {
   assert.equal(node('#level-list').children.length, 1)
   await node('#level-list').children[0].handlers.click()
 }
+
+const pair = []
+// The preceding free-mode tests left synthetic camera positions in the tracker.
+delete trackedHands.left
+delete trackedHands.right
+for (const task of ['pre', 'post']) {
+  await openGuided(task)
+  const prompts = []
+  assert.equal(node('#session-title').textContent, '卡农')
+  for (const cue of canon.cues) {
+    tick(cue.time)
+    prompts.push(node('#cue-hint').textContent)
+    assert.ok(!world.visual.hideHands)
+    if (cue.kind === 'beat') {
+      for (const hand of cue.hand === 'both' ? ['left','right'] : [cue.hand]) {
+        gesture('beat', hand, { dir: cue.direction, tier: 'strong' })
+      }
+    } else if (cue.kind === 'cue') gesture('strike', 'left')
+    else if (cue.kind === 'circle') gesture('circle', 'left')
+    else if (cue.kind === 'dynamics') gesture('palm', cue.direction === 'up' ? 'right' : 'left', { dir: cue.direction })
+    else if (cue.kind === 'cut') gesture('fist', 'right')
+  }
+  tick(canon.duration + 1)
+  const game = messages('finish').at(-1).game
+  assert.equal(game.settings.pairedRun, task)
+  assert.equal(game.settings.rule, 'direction')
+  assert.equal(game.settings.prompts, 'game')
+  for (const word of ['沿箭头方向挥拍', '现在前指', '左手画一整圈', '抬掌', '压掌', '握拳']) {
+    assert.ok(prompts.some(hint => hint.includes(word)), word)
+  }
+  const signature = ({ kind, hand, time, direction, until, part, parts }) => ({ kind, hand, time, direction, until, part, parts })
+  assert.deepEqual(game.cues.map(signature), canon.cues.map(signature))
+  assert.deepEqual(game.cues.filter(c => c.result === "miss" || c.reason).map(c => [c.kind,c.time,c.reason]), [])
+  assert.equal(game.performance.fullHits, canon.cues.length)
+  pair.push(prompts)
+}
+assert.deepEqual(pair[0], pair[1])
 
 await openGuided('right')
 for (const cue of chart.cues.filter(cue => cue.kind === 'beat')) {

@@ -184,8 +184,8 @@ export function createLane(canvas) {
 
   // `delta` is the signed gesture error in seconds, negative = early.
   function hit(cue, kind, delta, reason) {
-    if (cue.kind === "cue" && kind !== "miss") {
-      fx.push({ parts: [cue.part], kind, time: -Infinity })
+    if ((cue.kind === "cue" || cue.kind === "circle") && kind !== "miss") {
+      fx.push({ parts: cue.parts ?? [cue.part], kind, time: -Infinity })
       return
     }
     if (cue.kind === "dynamics") {

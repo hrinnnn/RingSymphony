@@ -8,6 +8,85 @@ import { startBridge } from '../bridge/server.mjs'
 import { createBeatDetector, createFistDetector, createHandDetector, createGravity } from '../src/ring/detectors.js'
 import { createRingInput } from '../src/ring/input.js'
 import { createSwell } from '../src/swell.js'
+import { batteryLevel } from '../src/ring/battery.js'
+import { createPowerPolicy, createRateCheck } from '../src/ring/power.js'
+
+{
+  let now = 0, playing = false
+  const page = new EventTarget()
+  const modes = []
+  const policy = createPowerPolicy(mode => modes.push(mode), () => playing, page, () => now)
+  now = 21000
+  policy.refresh()
+  now = 61000
+  policy.refresh()
+  page.dispatchEvent(new Event('pointerdown'))
+  playing = true
+  page.hidden = true
+  now += 300000
+  policy.refresh()
+  assert.deepEqual(modes, ['active', 'menu', 'sleep', 'active'])
+  playing = false
+  policy.refresh()
+  page.hidden = false
+  page.dispatchEvent(new Event('visibilitychange'))
+  assert.deepEqual(modes.slice(-2), ['sleep', 'active'])
+  policy.dispose()
+}
+
+{
+  const rate = createRateCheck()
+  for (let i = 0; i <= 200; i++) rate.push({ timestamp: i / 50 }, i * 20)
+  assert.equal(rate.ready(4000), false)
+  rate.reset()
+  for (let i = 0; i <= 200; i++) rate.push({ timestamp: i / 200 }, 4000)
+  assert.equal(rate.ready(4000), false, 'a replayed burst cannot unlock capture')
+  rate.reset()
+  for (let i = 0; i < 160; i++) rate.push({ timestamp: i / 200 }, Math.floor(i / 10) * 50)
+  assert.equal(rate.ready(800), false)
+  rate.push({ timestamp: 0.8 }, 800)
+  assert.equal(rate.ready(800), true)
+  assert.equal(rate.ready(1200), false)
+  rate.push({ timestamp: 0.01 }, 1201)
+  assert.equal(rate.ready(1201), false)
+}
+
+{
+  let clock = 1
+  const input = createRingInput({ now: () => clock, WebSocketImpl: null, storage: null })
+  const status = samplingHz => input.feed({ type: 'status', rings: [{ address: 'A', connected: true, samplingHz }] })
+  const stream = () => {
+    for (let i = 0; i <= 170; i++) {
+      clock += 0.005
+      input.feed({ type: 'imu', address: 'A', timestamp: clock, sequence: i, acc: [0, 0, 9.81], gyr: [0, 0, 0] })
+    }
+  }
+  status(200)
+  stream()
+  assert.ok(input.snapshot().rings[0].rateReady)
+  status(50)
+  stream()
+  status(200)
+  assert.equal(input.snapshot().rings[0].rateReady, false, 'a status change cannot certify recovery')
+  stream()
+  assert.ok(input.snapshot().rings[0].rateReady)
+}
+
+{
+  const input = createRingInput({ boundHands: { left: 'B', right: 'A' }, WebSocketImpl: null, storage: null })
+  const update = (left, right, online = true) => {
+    input.feed({ type: 'status', rings: [
+      { address: 'A', connected: true, battery: right },
+      { address: 'B', connected: online, battery: left },
+    ] })
+    return Object.fromEntries(input.snapshot().rings.map(r => [r.hand, r.battery]))
+  }
+  assert.deepEqual(update(0, 100), {left: 0, right: 100})
+  assert.deepEqual(update(53, 38), {left: 53, right: 38})
+  assert.deepEqual(update(33, -1, false), {right: null})
+  assert.deepEqual(update(undefined, 255), {left: null, right: null})
+  assert.equal(batteryLevel({ battery_pct: 68 }), 68)
+}
 
 const recording = async (cls, person) => {
   const raw = JSON.parse(await readFile(new URL(`../recordings/${cls}/${person}.json`, import.meta.url), 'utf8'))

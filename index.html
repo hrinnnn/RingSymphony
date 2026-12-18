@@ -5,12 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>RingSymphony · 指环指挥</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/ring/battery.css" />
   </head>
   <body>
     <div id="app">
       <header>
         <span class="brand"><i class="logo" aria-hidden="true">♪</i><span>指环指挥<small>RING SYMPHONY</small></span></span>
         <span class="header-right">
+          <span class="ring-power" aria-label="戒指电量"><span data-side="left"></span><span data-side="right"></span></span>
           <button id="ring-btn" type="button" data-state="off">指环 · 桥接未连接</button>
           <button id="camera-btn" type="button" data-state="off" hidden>摄像头 · 未开启</button>
           <button id="settings-btn" type="button">设置</button>
@@ -25,10 +27,11 @@
       <section id="home">
         <p class="eyebrow">TAKE THE PODIUM</p>
         <h1>让乐声，<em>随你而起</em>。</h1>
-        <p class="intro">右手掌握节拍，左手唤醒乐团。<br>站上指挥台，开始你的第一场演出。</p>
+        <p class="intro">第一次指挥？先听懂舞台提示，再跟着指挥手试一试。<br>约 1 分钟，支持戒指或键盘。</p>
         <div class="home-options">
-          <button id="tour" type="button">看懂舞台</button>
-          <button id="rehearse" type="button">互动彩排</button>
+          <button id="tutorial" type="button">新手教程　→</button>
+          <button id="tour" type="button">只看特效</button>
+          <button id="rehearse" type="button">只练动作</button>
           <label>打拍规则 <select id="rule"><option value="direction">方向与节奏</option><option value="rhythm">节奏优先</option></select></label>
         </div>
         <div id="level-list"></div>
@@ -69,9 +72,13 @@
           <div id="lesson" hidden>
             <p id="lesson-progress"></p>
             <h2 id="lesson-title"></h2>
+            <strong id="lesson-get" role="status" hidden>Get!</strong>
             <p id="lesson-note" aria-live="polite"></p>
             <button type="button" id="lesson-repeat">再看一次</button>
             <button type="button" id="lesson-next"></button>
+            <button type="button" id="lesson-fast" hidden>跳到动作练习</button>
+            <button type="button" id="lesson-play" hidden>演奏第一关 · 晨光</button>
+            <button type="button" id="lesson-home" hidden>返回选关</button>
           </div>
           <div id="free-tools" hidden>
             <button id="free-enter" type="button">起奏 · F</button>

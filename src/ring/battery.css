@@ -1,0 +1,17 @@
+.ring-power {
+  display: inline-flex; align-items: center; gap: 14px; white-space: nowrap;
+  font: 600 12px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  color: #f6e9cd; border: 1px solid #b39a6659; background: #10151ee6;
+  border-radius: 6px; padding: 6px 10px; pointer-events: auto;
+}
+.ring-power [data-side] { display: inline-flex; align-items: center; gap: 6px; --power: #8ae2c2; }
+.ring-power [data-low="true"] { color: #ffaf99; --power: #ff927a; }
+.ring-power [data-side]::before {
+  content: ""; width: 17px; height: 9px; border-radius: 2px; border: 1px solid currentColor;
+  background: linear-gradient(to right, var(--power) var(--level,0%), transparent 0) content-box;
+  padding: 1px; box-sizing: border-box; box-shadow: 5px 0 0 -3px currentColor;
+}
+@media (max-width: 790px) {
+  .ring-power { gap: 8px; padding: 4px 6px; font-size: 11px; }
+  .ring-power [data-side]::before { display: none; }
+}

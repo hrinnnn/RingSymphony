@@ -22,6 +22,10 @@ export function createReferenceVideo({ opt, preview, status, indicator, start, c
       if (token !== generation) { live.getTracks().forEach(track => track.stop()); return }
       stream = preview.srcObject = live
       preview.hidden = false
+      // The stream can exist before the camera delivers the first usable frame.
+      await preview.play()
+      if (token !== generation) return
+      if (!live.active || preview.readyState < 2) throw new Error("Camera is not producing frames")
       status.textContent = "请检查画面。预览不保存，任务开始后才录制。"
       start.disabled = false
     } catch {
@@ -30,20 +34,28 @@ export function createReferenceVideo({ opt, preview, status, indicator, start, c
       status.textContent = "无法开启录像。可重试，或直接开始无录像测试。"
     }
   })
-  function begin(record) {
+  function begin(record, appendVideo) {
     if (!stream) return
     try {
       const active = new MediaRecorder(stream, { mimeType: "video/webm", videoBitsPerSecond: 1_000_000 })
       const chunks = []
-      const meta = { file: "video/" + record.id + ".webm", audio: false, requestedAtMs: clock() - record.startAtMs }
+      const meta = { file: appendVideo ? "studies/" + record.id + "/hands.webm" : "video/" + record.id + ".webm",
+        audio: false, requestedAtMs: clock() - record.startAtMs }
       const done = new Promise(resolve => {
         active.onstart = () => { meta.startOffsetMs = clock() - record.startAtMs }
-        active.onerror = () => { meta.interrupted = true }
-        active.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+        active.onerror = event => { meta.interrupted = true; meta.error = event.error?.name }
+        active.ondataavailable = event => {
+          if (!event.data.size) return
+          if (appendVideo) appendVideo(event.data)
+          else chunks.push(event.data)
+        }
         active.onstop = () => {
-          if (meta.endOffsetMs == null) meta.interrupted = true
+          if (meta.endOffsetMs == null) {
+            meta.interrupted = true
+            meta.endOffsetMs = clock() - record.startAtMs
+          }
           indicator.hidden = true
-          resolve(new Blob(chunks, { type: "video/webm" }))
+          resolve(appendVideo ? null : new Blob(chunks, { type: "video/webm" }))
         }
       })
       active.start(1000)
@@ -55,7 +67,7 @@ export function createReferenceVideo({ opt, preview, status, indicator, start, c
     if (!recorder) return null
     const { active, done, meta } = recorder
     recorder = null
-    meta.endOffsetMs = clock() - record.startAtMs
+    meta.endOffsetMs ??= clock() - record.startAtMs
     record.reference = meta
     if (active.state !== "inactive") active.stop()
     return done

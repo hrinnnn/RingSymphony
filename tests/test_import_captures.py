@@ -42,6 +42,16 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(action["trail"], [{"x": 10, "y": 20}])
         self.assertNotIn("receivedAtMs", action)
 
+    def test_paired_study_keeps_trial_and_video_alignment(self):
+        record = {"kind": "group", "durationMs": 5000, "finishReason": "complete",
+                  "hands": {"A": "right"}, "exercise": "natural-intents", "performingHand": "both",
+                  "studyId": "session", "task": "explore", "sessionOffsetMs": 820.25,
+                  "effects": [{"effect": "beat", "replays": 1}], "plannedCount": 1,
+                  "trials": [{"shownAtMs": 500, "endedAtMs": 4500, "intent": "beat", "repetition": 1}]}
+        imported = capture.session_for(record, [], {"A": "ring-01"})
+        self.assertEqual(imported["sessionOffsetMs"] + imported["trials"][0]["shownAtMs"], 1320.25)
+        self.assertEqual(imported["effects"], record["effects"])
+
     def test_right_point_keeps_its_hand_and_exercise_label(self):
         record = {"kind": "group", "durationMs": 100, "finishReason": "complete",
                   "hands": {"A": "right"}, "exercise": "point-right", "performingHand": "right",

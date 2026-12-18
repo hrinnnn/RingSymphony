@@ -22,8 +22,7 @@ for (const piece of PIECES) {
     assert.ok(!chart.cues.some(cue => cue.kind === 'beat' && cue.hand !== 'right' && Math.abs(cue.time - point.time) < 1e-6),
       `${piece.id} leaves the left hand available at the point cue`)
   }
-  assert.ok(chart.cues.every(cue => cue.kind !== 'circle'), `${piece.id} does not require circling`)
-  assert.ok(chart.phrases.every(phrase => (phrase.cues || []).every(cue => cue.kind !== 'circle')), 'phrase hints do not ask for circles either')
+  assert.equal(chart.cues.filter(cue => cue.kind === 'circle').length, piece.id === 'canon' ? 1 : 0)
   assert.ok(chart.cues.some((cue) => cue.kind === "beat"))
   assert.ok(chart.duration - chart.countIn < 65)
   if (piece.endBeat) {
@@ -42,6 +41,12 @@ for (const piece of PIECES) {
   if (swell) assert.ok(swell.until > swell.time, "a swell stays open across its span")
 }
 const canon = buildPieceChart(PIECES[0])
+const circle = canon.cues.find(cue => cue.kind === 'circle')
+assert.equal(circle.hand, 'left')
+assert.ok(circle.until - circle.time >= 3)
+assert.ok(canon.cues.filter(cue => cue.kind === 'beat' && cue.time >= circle.time && cue.time <= circle.until)
+  .every(cue => cue.hand === 'right'))
+assert.deepEqual(new Set(canon.cues.filter(c => c.kind === 'beat').map(c => c.hand)), new Set(['right','left','both']))
 assert.ok(canon.cues.some((cue) => cue.kind === "beat" && cue.hand === "free") === false)
 const opening = canon.cues.filter((cue) => cue.kind === "beat").slice(0, 8)
 assert.deepEqual(opening.map((cue) => cue.direction), ["down", "left", "right", "up", "down", "left", "right", "up"])

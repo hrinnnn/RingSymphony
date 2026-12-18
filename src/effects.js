@@ -8,7 +8,7 @@ const icons = {
 }
 const names = { point: "声部加入", up: "渐强", down: "渐弱", cut: "收束", select: "选中", beat: "节拍" }
 
-export function displayEffect(key, progress = 0, label = "", listening = false) {
+export function displayEffect(key, progress = 0, label = "", listening = false, horizontal = false) {
   const node = document.querySelector("#effect")
   node.hidden = !icons[key]
   if (node.hidden) return
@@ -24,5 +24,7 @@ export function displayEffect(key, progress = 0, label = "", listening = false) 
   const text = document.querySelector("#effect-name")
   if (key === "beat") node.dataset.pulse = String(progress > 0.78)
   if (text.textContent !== (label || names[key])) text.textContent = label || names[key]
-  document.querySelector("#effect-fill").style.transform = "scaleY(" + Math.max(0, Math.min(1, progress)) + ")"
+  const fill = document.querySelector("#effect-fill")
+  const amount = Math.max(0, Math.min(1, progress))
+  fill.style.transform = (horizontal ? "scaleX(" : "scaleY(") + amount + ")"
 }

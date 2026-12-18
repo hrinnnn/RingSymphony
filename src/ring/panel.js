@@ -1,10 +1,12 @@
 import { DIRECTIONS, DIRECTION_NAMES, SAMPLES_PER_DIRECTION } from "./direction.js"
 import { PERFECT } from "../judge.js"
+import { renderBatteries } from "./battery.js"
 
 // Header button + popover for ring status, left/right assignment and latency compensation.
 const HAND_LABEL = { left: "左手", right: "右手" }
 
 export function createRingPanel({ button, panel, input }) {
+  const power = document.querySelector(".ring-power")
   const errors = []
   let open = false
 
@@ -197,14 +199,24 @@ export function createRingPanel({ button, panel, input }) {
 
   function render() {
     const snap = input.snapshot()
+    if (power) {
+      const sides = {}
+      for (const ring of snap.rings) {
+        if (ring.hand) sides[ring.hand] = { ...ring, connected: ring.transportConnected }
+      }
+      renderBatteries(power, sides)
+    }
     swapEl.hidden = snap.rolesLocked
     boundNote.hidden = !snap.rolesLocked
     const live = snap.rings.filter((ring) => ring.connected)
     const ble = snap.link.source === "ble"
     const waitingForMotion = ble && snap.rings.some(ring => ring.transportConnected && !ring.connected)
+    const standby = snap.rings.some(r => r.transportConnected && !r.charging && r.samplingHz != null && r.samplingHz < 200)
     button.dataset.state = !snap.link.open ? "off" : live.length ? "on" : "wait"
     button.textContent = !snap.link.open ? "指环 · 桥接未连接"
       : live.length ? `指环 · ${live.length} 枚在线`
+      : standby ? "指环 · 点击唤醒"
+      : snap.rings.some(r => r.transportConnected && r.charging) ? "指环 · 充电中"
       : waitingForMotion ? "指环 · 蓝牙已连接"
       : ble ? "指环 · 扫描中" : "指环 · 等待数据"
     if (!open && !rerecordDialog.open) return
@@ -224,6 +236,7 @@ export function createRingPanel({ button, panel, input }) {
         : ble && ring.transportConnected ? "蓝牙已连 · 等待动作数据"
         : ble && snap.link.open ? "离线 · 正在重试" : "离线"
       li.innerHTML = `<b>${HAND_LABEL[ring.hand] ?? "未分配"}</b><span>${ring.name ?? ring.address}</span><em>${linkStatus}${ring.gaps ? ` · 丢 ${ring.gaps}` : ""}</em><i style="width:${bar}%"></i>`
+      if (ring.battery != null) li.querySelector("em").textContent += ` · ${ring.battery}%`
       if (snap.rolesLocked) return li
       for (const hand of ["right", "left"]) {
         if (ring.hand === hand) continue

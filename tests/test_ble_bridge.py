@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from bridge.ble_bridge import (
+    BATTERY_LEVEL, poll_battery, BATTERY_QUERY, RUNTIME_QUERY, IMU_MENU,
     ACC_SCALE, BUTTONS, DEFAULT_ADDRESSES, DEFAULT_NAMES, GYR_SCALE, IMU_START, IMU_STOP, LOCAL_ORIGIN, NORMAL_NOTIFICATIONS,
     RX, SERVICE, TX, Bridge, RingStream, connect_ring, decode_notification, main, resolve_named_devices, run, scan_rings,
 )
@@ -155,7 +156,126 @@ class DecodeTests(unittest.TestCase):
             self.assertIsNone(LOCAL_ORIGIN.match(origin))
 
 
+async def run_with_client(*args, **kwargs):
+    bridge = Bridge()
+    bridge.clients.add(object())
+    bridge.publish = lambda message: None
+    with patch("bridge.ble_bridge.Bridge", return_value=bridge):
+        await run(*args, **kwargs)
+
+
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_browsers_no_scan(self):
+        with patch("bridge.ble_bridge.scan_rings", new_callable=AsyncMock) as scanner:
+            task = asyncio.create_task(run(0, "Ringo", []))
+            try:
+                await asyncio.sleep(0.15)
+                scanner.assert_not_awaited()
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_highest_browser_demand_wins(self):
+        bridge = Bridge()
+        async def expect(rate):
+            for _ in range(100):
+                if bridge.rate == rate:
+                    return
+                await asyncio.sleep(0.01)
+            self.assertEqual(bridge.rate, rate)
+        async with serve(bridge.handle, "127.0.0.1", 0) as server:
+            url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            async with connect(url) as menu:
+                await expect(200)
+                await menu.send('{"cmd":"power","mode":"menu"}')
+                await expect(50)
+                async with connect(url) as game:
+                    await expect(200)
+                    await game.send('{"cmd":"power","mode":"active"}')
+                    await menu.send('{"cmd":"power","mode":"sleep"}')
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(bridge.rate, 200)
+                await expect(0)
+                await menu.send('{"cmd":"power","mode":"active"}')
+                await expect(200)
+            await expect(0)
+
+    async def test_power_switches_and_charger_do_not_leak_slow_frames(self):
+        bridge = Bridge()
+        reader = object()
+        bridge.clients.add(reader)
+        ring = RingStream("A", "Ringo")
+        imu = []
+        bridge.publish = lambda m: imu.append(m) if m["type"] == "imu" else None
+        commands = asyncio.Queue()
+        class Client:
+            services = types.SimpleNamespace(get_service=lambda uuid: uuid if uuid == SERVICE else None)
+            async def __aenter__(self): return self
+            async def __aexit__(self, *_): pass
+            async def start_notify(self, uuid, callback): self.receive = callback
+            async def write_gatt_char(self, uuid, value, *, response):
+                if value in (IMU_START, IMU_STOP, IMU_MENU):
+                    commands.put_nowait(value)
+        client = Client()
+        async def expect(cmd):
+            self.assertEqual(await asyncio.wait_for(commands.get(), 1), cmd)
+        def request(hz):
+            bridge.requests[reader] = hz
+            bridge.notify_change()
+        with patch("bleak.BleakClient", return_value=client):
+            task = asyncio.create_task(connect_ring(bridge, ring, object()))
+            try:
+                await expect(IMU_START)
+                request(50)
+                await expect(IMU_STOP)
+                await expect(IMU_MENU)
+                client.receive(None, RAW)
+                request(0)
+                await expect(IMU_STOP)
+                client.receive(None, RAW)
+                self.assertEqual(imu, [])
+                request(200)
+                await expect(IMU_START)
+                client.receive(None, RAW)
+                self.assertEqual(len(imu), 2)
+                client.receive(None, bytes.fromhex("29 02 00 00 50 01"))
+                await expect(IMU_STOP)
+                self.assertTrue(ring.charging)
+                client.receive(None, bytes.fromhex("29 02 00 00 50 00"))
+                await expect(IMU_START)
+                self.assertFalse(ring.charging)
+                bridge.clients.clear()
+                bridge.notify_change()
+                await expect(IMU_STOP)
+                await asyncio.wait_for(task, 1)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_battery_poll_clears_failed_reads_and_preserves_zero(self):
+        ring = RingStream("A", "Ringo Left", connected=True)
+        bridge = Bridge()
+        bridge.rings["A"] = ring
+        events = []
+        bridge.publish = lambda message: events.append(message["rings"][0].get("battery"))
+        samples = iter([b"\x25", b"\x25", b"\xff", b"\x00", OSError("busy"), b"\x64"])
+        async def read(uuid, *, use_cached):
+            self.assertEqual(uuid, BATTERY_LEVEL)
+            self.assertFalse(use_cached)
+            value = next(samples)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        async def pause(_):
+            if events and events[-1] == 100:
+                ring.connected = False
+
+        with patch("bridge.ble_bridge.asyncio.sleep", pause):
+            await asyncio.wait_for(poll_battery(types.SimpleNamespace(read_gatt_char=read), bridge, ring), 1)
+        self.assertEqual(events, [37, None, 0, None, 100])
+        self.assertNotIn("battery", ring.status())
+
     async def test_macos_scan_is_unfiltered_so_rings_advertising_only_smp_are_found(self):
         # Ringo firmware advertises the SMP service; NUS exists only in the GATT
         # table. A NUS advertisement filter would hide both rings on macOS.
@@ -217,7 +337,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
                 patch('bridge.ble_bridge.platform.system', return_value='Darwin'), \
                 patch('bridge.ble_bridge.connect_ring', connection):
-            task = asyncio.create_task(run(0, 'Ringo', [], names=DEFAULT_NAMES))
+            task = asyncio.create_task(run_with_client(0, 'Ringo', [], names=DEFAULT_NAMES))
             try:
                 await asyncio.wait_for(reconnected.wait(), 4)
             finally:
@@ -241,7 +361,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Future()
         with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
                 patch('bridge.ble_bridge.connect_ring', connection):
-            task = asyncio.create_task(run(0, 'Ringo', DEFAULT_ADDRESSES))
+            task = asyncio.create_task(run_with_client(0, 'Ringo', DEFAULT_ADDRESSES))
             try:
                 await asyncio.wait_for(connected.wait(), 4)
             finally:
@@ -278,7 +398,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict('sys.modules', {'bleak': types.SimpleNamespace(BleakScanner=Scanner)}), \
                 patch('bridge.ble_bridge.connect_ring', connection):
-            task = asyncio.create_task(run(0, 'Ringo', []))
+            task = asyncio.create_task(run_with_client(0, 'Ringo', []))
             try:
                 await asyncio.wait_for(reconnected.wait(), 4)
             finally:
@@ -314,7 +434,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakScanner=FakeScanner)}), \
                 patch("bridge.ble_bridge.connect_ring", connect_device):
-            task = asyncio.create_task(run(0, "Ringo", []))
+            task = asyncio.create_task(run_with_client(0, "Ringo", []))
             try:
                 await asyncio.wait_for(reconnected.wait(), 4)
             finally:
@@ -429,6 +549,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
         bridge = Bridge()
         bridge.rings["a"] = ring
+        bridge.clients.add(object())
         bridge.publish = lambda message: seen.append(message["type"])
         with patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakClient=FakeClient)}):
             await connect_ring(bridge, ring, device)
@@ -436,7 +557,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ring.connected)
         setup = [TX, (RX, NORMAL_NOTIFICATIONS, False), (RX, IMU_START, False)]
         teardown = [(RX, IMU_STOP, False), "disconnect", "status"]
-        self.assertEqual(seen, setup + ["imu", "imu", "status"] + teardown + setup + ["status"] + teardown)
+        started = ["status", (RX, RUNTIME_QUERY, False)]
+        self.assertEqual(seen, setup + ["imu", "imu"] + started + teardown + setup + started + teardown)
 
         with patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakClient=FakeClient)}), \
                 patch("bridge.ble_bridge.IMU_START_TIMEOUT", 0.02), \
@@ -449,7 +571,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                     seen.clear()
                     await asyncio.wait_for(connect_ring(bridge, ring, device), 1)
                     self.assertIn(notice, logs.output[0])
-                    self.assertEqual(seen, setup + [forwarded, "status"] + teardown)
+                    self.assertEqual(seen, setup + [forwarded] + started + [(RX, BATTERY_QUERY, False)] + teardown)
                     self.assertFalse(ring.connected)
 
 

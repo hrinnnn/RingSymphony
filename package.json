@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "study": "vite --host 127.0.0.1 --open /tools/gesture-capture.html",
     "build": "vite build",
     "preview": "vite preview",
     "ring": "node bridge/launch-ble.mjs",

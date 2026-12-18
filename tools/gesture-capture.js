@@ -2,8 +2,12 @@ import { createCaptureHealth, deviceContinuous, receiveSmooth, QUALITY_CONCLUSIO
 import { captureGroupKey, rememberGroup } from "./capture-groups.js"
 import { timedTrials, renderMetronome } from "./capture-metronome.js"
 import { validRingButton } from "../src/ring/buttons.js"
+import { batteryLevel, renderBatteries } from "../src/ring/battery.js"
+import { createPowerPolicy } from "../src/ring/power.js"
 
-import { studyPlan, intents, taskLabels } from "./study-plan.js"
+import { planFor, nextParticipant, intents, taskLabels, interviewQuestions } from "./study-plan.js"
+import { createStudyRecording } from "./study-recording.js"
+import { createInterviewAudio } from "./interview-audio.js"
 import { createReferenceVideo, saveVideo } from "./reference-video.js"
 
 const exercises = [
@@ -59,7 +63,6 @@ const time = byId("time")
 const playerId = byId("player-id")
 const wearNote = byId("wear-note")
 const dominantHand = byId("dominant-hand")
-const forceHealth = byId("force-health")
 const healthMessage = byId("health-message")
 const checkStill = byId("check-still")
 const timedHand = byId("timed-hand")
@@ -77,6 +80,7 @@ const HANDS_KEY = "ringsymphony.capture.hands.v1"
 const SCOPE_KEY = "ringsymphony.capture.scope.v1"
 const nowMs = () => performance.timeOrigin + performance.now()
 const devices = new Map()
+const ringStatus = new Map()
 const completedGroups = new Map()
 const pending = []
 const hands = loadHands()
@@ -104,9 +108,81 @@ const reflections = byId("reflections")
 const video = createReferenceVideo({ opt: byId("reference-opt"), preview: byId("hand-preview"),
   status: byId("reference-status"), indicator: byId("reference-live"), start: studyAction, clock: nowMs })
 const videos = new Map()
+const roundReview = byId("round-review")
+const interview = byId("interview")
+const protocol = byId("protocol")
+const sessions = new Map()
+let timeline = null
 let tasks = []
 const natural = { id: "natural-intents", count: intents.length * 2, hand: "both", action: 4000 }
 let study = null
+let ble = false
+const power = createPowerPolicy(mode => {
+  if (ble && socket?.readyState === WebSocket.OPEN) socket.send?.(JSON.stringify({ cmd: "power", mode }))
+}, () => study || timeline || recording || frame)
+
+function streamsLive(addresses = Object.values(selectedBindings()), now = nowMs()) {
+  return addresses.length > 0 && addresses.every(address => now - (devices.get(address)?.seen ?? 0) < LIVE_MS)
+}
+
+function resetInactiveStreams() {
+  for (const device of devices.values()) {
+    const ring = ringStatus.get(device.address)
+    if (ring?.connected && !ring.charging && ring.samplingHz !== 0) continue
+    device.seen = -Infinity
+    device.health = createCaptureHealth()
+  }
+}
+const startStage = byId("start-stage")
+const jumpStage = byId("jump-stage")
+const stagePicker = byId("stage-picker")
+const switches = [byId("study-change"), byId("game-change")]
+const progressKey = "ringsymphony.study.progress.v1"
+const pairedVersion = "paired-canon-v2"
+let historyRows = [], plan
+try {
+  const rows = JSON.parse(localStorage.getItem(progressKey))
+  if (Array.isArray(rows)) historyRows = rows.filter(row => typeof row?.playerId === "string")
+} catch { /* Keep progress in memory if storage is unavailable. */ }
+
+function participantList() {
+  const ids = new Set([...historyRows, ...completedGroups.values()].map(row => row.playerId))
+  byId("participants").replaceChildren(...[...ids].sort().map(id => new Option(id, id)))
+  return ids
+}
+
+function stageOptions(select, order, current) {
+  select.replaceChildren(...order.map((key, i) => new Option(`${i + 1} · ${taskLabels[key]}`, key)))
+  select.value = current
+}
+
+function prepareStudy() {
+  const row = historyRows.find(r => r.playerId === playerId.value.trim() && r.protocol === protocol.value)
+  const changed = row && protocol.value === "paired" && row.version !== pairedVersion
+  plan = planFor(protocol.value, row?.done || changed ? null : row)
+  stageOptions(startStage, plan.tasks, plan.task)
+  byId("stage-info").textContent = changed ? "上次使用的是旧测试关卡。本次将按《卡农》新流程单独保存。" :
+    row?.done ? "该编号已结束测试。再次开始将另存一份。" :
+    plan.studyId ? "已定位到此编号上次停留的阶段。续测从该阶段开头开始，旧记录保留。" :
+    "默认按顺序进行。中途可切换或重试阶段。"
+}
+function rememberStudy(done = false) {
+  const row = { playerId: study.playerId, protocol: protocol.value, studyId: study.id,
+    version: study.session?.protocol,
+    tasks, prompts: study.prompts, task: tasks[study.index], done }
+  historyRows = [row, ...historyRows.filter(r => r.playerId !== row.playerId || r.protocol !== row.protocol)]
+  try { localStorage.setItem(progressKey, JSON.stringify(historyRows)) } catch { /* In-memory only. */ }
+}
+playerId.addEventListener("input", prepareStudy)
+protocol.addEventListener("change", prepareStudy)
+byId("next-player").addEventListener("click", () => {
+  playerId.value = nextParticipant([...participantList(), playerId.value.trim()])
+  wearNote.value = dominantHand.value = ""
+  playerId.dispatchEvent(new Event("input"))
+  playerId.focus()
+})
+participantList()
+prepareStudy()
 
 for (const [i, item] of exercises.entries()) exercise.add(new Option(item.label, i))
 try {
@@ -171,6 +247,7 @@ async function checkStorage() {
     byId("directory").textContent = `保存目录  ${directory}`
     completedGroups.clear()
     for (const group of savedGroups) rememberGroup(completedGroups, group)
+    participantList()
     updateExercises(true)
     storageReady = true
     retry.hidden = true
@@ -199,9 +276,11 @@ function streamSummary(stream) {
 
 function renderDevices(now) {
   const live = new Set([...devices.values()].filter(device => now - device.seen < LIVE_MS).map(device => device.address))
-  const addresses = [...new Set([...devices.keys(), hands.left, hands.right].filter(Boolean))]
+  const addresses = [...new Set([...devices.keys(), ...ringStatus.keys(), hands.left, hands.right].filter(Boolean))]
+  renderBatteries(byId("capture-power"), { left: ringStatus.get(hands.left), right: ringStatus.get(hands.right) })
   const options = addresses.map(address => ({
-    address, name: devices.get(address)?.name, live: live.has(address),
+    address, name: devices.get(address)?.name ?? ringStatus.get(address)?.name, live: live.has(address),
+    battery: ringStatus.get(address)?.connected ? batteryLevel(ringStatus.get(address)) : null,
   }))
   const deviceList = JSON.stringify([options, hands])
   if (deviceList !== lastDeviceList) {
@@ -209,8 +288,8 @@ function renderDevices(now) {
     for (const hand of ["left", "right"]) {
       const control = handControls[hand]
       const other = hands[hand === "left" ? "right" : "left"]
-      control.replaceChildren(new Option("请选择戒指", ""), ...options.map(({ address, name, live }) => {
-        const option = new Option(`${name ? name + " · " : ""}${address}${live ? "" : "（离线）"}`, address)
+      control.replaceChildren(new Option("请选择戒指", ""), ...options.map(({ address, name, live, battery }) => {
+        const option = new Option(`${name ? name + " · " : ""}${address}${battery == null ? "" : " · " + battery + "%"}${live ? "" : "（无动作数据）"}`, address)
         option.disabled = address === other
         return option
       }))
@@ -218,7 +297,8 @@ function renderDevices(now) {
     }
   }
   const bridge = socket?.readyState === WebSocket.OPEN
-  status.textContent = bridge ? `${live.size} 枚戒指正在发数据` : "等待本机桥接 · 端口 8787"
+  const standby = [...ringStatus.values()].some(r => r.connected && !r.charging && !live.has(r.address) && [0, 50].includes(r.samplingHz))
+  status.textContent = !bridge ? "等待本机桥接 · 端口 8787" : standby ? "省电待机 · 点击页面唤醒" : `${live.size} 枚戒指正在发数据`
   const bindings = selectedBindings()
   healthPassed = true
   let failed = false
@@ -233,7 +313,7 @@ function renderDevices(now) {
     rates[hand].dataset.health = healthy && smooth ? "green" : health?.ready && !goodStream ? "red" : "yellow"
     rates[hand].textContent = health
       ? `${streamSummary(health)} · ${health.bias ? `静置通过 ${Math.hypot(...health.bias).toFixed(2)} rad/s` : `静置待通过 · 当前 ${device.motion.toFixed(2)} rad/s`}`
-      : address ? "等待指定戒指上线" : "未指定"
+      : ringStatus.get(address)?.charging ? "充电中，取下后自动恢复" : address ? "等待指定戒指上线" : "未指定"
     if (Object.hasOwn(bindings, hand)) {
       healthPassed &&= Boolean(healthy)
       failed ||= Boolean(health?.ready && !goodStream)
@@ -241,16 +321,19 @@ function renderDevices(now) {
     }
   }
   const locked = Boolean(recording || pending.length || frame || study)
-  for (const control of [left, right, exercise, scope, playerId, wearNote, dominantHand, forceHealth, checkStill, bpm]) control.disabled = locked
+  protocol.disabled = startStage.disabled = byId("next-player").disabled = locked
+  for (const control of [left, right, exercise, scope, playerId, wearNote, dominantHand, checkStill, bpm]) control.disabled = locked
   timedHand.disabled = locked || scope.value !== "both"
   rerecord.disabled = locked || !storageReady || !lastGroup
   swapHands.disabled = locked || !hands.left || !hands.right
-  const ready = !locked && storageReady && playerId.value.trim() && Object.values(bindings).every(address => live.has(address)) &&
-    (healthPassed || forceHealth.checked)
+  const online = streamsLive(Object.values(bindings), now)
+  const ready = !locked && storageReady && playerId.value.trim() && online
   healthMessage.dataset.health = healthPassed && !jitter ? "green" : failed ? "red" : "yellow"
-  healthMessage.textContent = healthPassed ? (jitter ? QUALITY_CONCLUSIONS.offline : "已选戒指通过检查")
-    : failed ? "设备采样有缺帧、长间隔、低帧率或时钟重置。"
-    : "等待已选戒指完成采样和静置检查。"
+  healthMessage.textContent = !online && standby ? "省电待机中，点击页面唤醒。"
+    : !online ? "请选择正在发送动作数据的戒指。"
+    : healthPassed ? (jitter ? QUALITY_CONCLUSIONS.offline : "已选戒指通过检查")
+    : failed ? "采样不稳定，可以继续，记录中会保留质量信息。"
+    : "已收到动作数据，可以直接开始。静置和采样检查在后台进行。"
   start.disabled = !ready || !allowsExercise(exercises[exercise.selectedIndex])
   openGame.disabled = !ready
   byId("start-study").disabled = !ready || scope.value !== "both"
@@ -260,14 +343,30 @@ function renderDevices(now) {
 
 function connect() {
   socket = new WebSocket("ws://127.0.0.1:8787")
-  socket.addEventListener("close", () => setTimeout(connect, 1200))
+  socket.addEventListener("close", () => {
+    ble = false
+    ringStatus.clear()
+    resetInactiveStreams()
+    setTimeout(connect, 1200)
+  })
   socket.addEventListener("message", ({ data }) => {
     const now = nowMs()
     for (const line of data.split("\n")) {
       let frame
       try { frame = JSON.parse(line) } catch { continue }
+      if (frame.type === "bridge") {
+        ble = frame.source === "ble"
+        power.refresh(true)
+      }
+      if (frame.type === "status" || (frame.type === "bridge" && frame.tcp === false)) {
+        ringStatus.clear()
+        for (const ring of frame.rings ?? []) if (ring.address) ringStatus.set(ring.address, ring)
+        resetInactiveStreams()
+        continue
+      }
       if (frame.type === "button") {
         if (!validRingButton(frame)) continue
+        timeline?.push(frame, now)
         const bound = Object.keys(hands).find(hand => hands[hand] === frame.address)
         const side = bound === "left" ? "左手" : bound === "right" ? "右手" : (frame.name || frame.address)
         buttonStatus.textContent = gameButtonStatus.textContent = `${side}按钮：${frame.label}`
@@ -288,6 +387,7 @@ function connect() {
       }
       Object.assign(device, { name: frame.name || "Ringo", seen: now, motion: Math.hypot(...frame.gyr) })
       device.health.push(frame, now)
+      timeline?.push(frame, now)
       const hand = recording?.hands[frame.address]
       if (hand) {
         const receivedMs = Math.round(now - recording.startAtMs)
@@ -330,10 +430,13 @@ function beginRecording(kind, hands, at = nowMs(), id = crypto.randomUUID()) {
   const preflight = Object.fromEntries(Object.entries(hands).map(([address, hand]) =>
     [hand, devices.get(address)?.health.status(nowMs()) ?? null]))
   recording = { version: 1, kind, id, startedAt: new Date(at).toISOString(), startAtMs: at, hands, frames: [], buttons: [],
-    ...(study && { studyId: study.id, task: tasks[study.index] }),
+    ...(study && studyFields()),
     playerId: playerId.value.trim(), wearNote: wearNote.value.trim(), dominantHand: dominantHand.value || null,
-    preflight, forcedHealth: !healthPassed && forceHealth.checked }
-  if (study) video.begin(recording)
+    preflight, forcedHealth: !healthPassed }
+  if (timeline) {
+    recording.sessionOffsetMs = at - study.session.startAtMs
+    timeline.mark("record-start", { task: recording.task, recordId: id, offsetMs: recording.sessionOffsetMs })
+  } else if (study) video.begin(recording)
   return recording
 }
 
@@ -347,7 +450,8 @@ function finish(reason, game) {
     completed.trials = completed.trials.filter(trial => trial.beatAtMs <= durationMs)
       .map(trial => ({ ...trial, endedAtMs: Math.min(trial.endedAtMs, durationMs) }))
   }
-  const footage = video.finish(completed)
+  timeline?.mark("record-end", { task: completed.task, recordId: completed.id, reason })
+  const footage = timeline ? null : video.finish(completed)
   if (footage) videos.set(completed.id, footage)
   recording = null
   for (const tone of scheduledTones) tone.stop()
@@ -379,6 +483,7 @@ function showSaveStatus(text, failed = false) {
   retry.hidden = retryGame.hidden = !failed
   if (study) {
     byId("study-save").hidden = !failed
+    for (const btn of switches) btn.disabled = Boolean(pending.length)
     byId("study-exit").disabled = pending.length > 0 && !failed
     if (pending.length) {
       const notice = failed ? "保存失败，记录还在页面内，请重试保存" : "正在保存…"
@@ -400,6 +505,7 @@ async function savePending() {
   try {
     while (pending.length) {
       const data = pending[0]
+      if (data.kind === "session") await sessions.get(data.id)()
       if (videos.has(data.id)) {
         await saveVideo(data, videos.get(data.id))
         videos.delete(data.id)
@@ -415,6 +521,7 @@ async function savePending() {
       }
       const { saved, completedGroup } = await response.json()
       pending.shift()
+      if (data.kind === "session") sessions.delete(data.id)
       if (data.studyId) {
         showSaveStatus(`已保存 ${saved}`)
         if (study?.id === data.studyId) afterStudySave(data)
@@ -446,10 +553,6 @@ async function savePending() {
   }
 }
 
-function confirmHealth() {
-  return healthPassed || window.confirm("已选戒指尚未通过采样或静置检查。确定保存这次带质量警告的录制？")
-}
-
 checkStill.addEventListener("click", () => {
   for (const address of Object.values(selectedBindings())) devices.get(address)?.health.resetStill()
   renderDevices(nowMs())
@@ -457,7 +560,7 @@ checkStill.addEventListener("click", () => {
 
 function recordGroup() {
   renderDevices(nowMs())
-  if (start.disabled || !confirmHealth()) return
+  if (start.disabled) return
   if (window.AudioContext) {
     audio ??= new AudioContext()
     audio.resume().catch(() => {})
@@ -487,6 +590,7 @@ byId("setup").addEventListener("submit", event => {
 rerecord.addEventListener("click", () => {
   if (!lastGroup || rerecord.disabled) return
   playerId.value = lastGroup.playerId
+  prepareStudy()
   wearNote.value = lastGroup.wearNote
   dominantHand.value = lastGroup.dominantHand ?? ""
   scope.value = lastGroup.scope
@@ -503,9 +607,34 @@ function tick() {
   const now = nowMs()
   if (now - lastHealthRender > 120) {
     renderDevices(now)
+    if (timeline) {
+      const lost = Object.keys(study.session.hands).filter(address => now - (devices.get(address)?.seen ?? 0) >= LIVE_MS)
+      const noVideo = study.session.videoConsent && byId("reference-live").hidden
+      const message = timeline.failed ? "保存暂时失败，结束时请重试" : noVideo ? "手部录像中断，戒指仍在记录"
+        : lost.length ? `${lost.length} 枚戒指断流` : "双手戒指记录中"
+      byId("record-warning").textContent = message === "双手戒指记录中" ? "" : message
+      if (message !== byId("study-live").textContent) {
+        timeline.mark("status", { message })
+        byId("study-live").textContent = message
+      }
+    }
     lastHealthRender = now
   }
   if (!recording) return
+  if (recording.task === "explore") {
+    const trial = recording.openTrial
+    if (trial?.effectAtMs != null && trial.receivedAtMs == null) {
+      const addresses = Object.keys(recording.hands)
+      if (addresses.length === 2 && addresses.every(address => {
+        const seen = devices.get(address)?.seen
+        return seen >= recording.startAtMs + trial.shownAtMs && now - seen < 500
+      })) {
+        trial.receivedAtMs = Math.round(now - recording.startAtMs)
+        frame.contentWindow.postMessage({ type: "ringsymphony-capture:received", number: trial.number }, location.origin)
+      }
+    }
+    return
+  }
   const offline = Object.keys(recording.hands).filter(address => now - (devices.get(address)?.seen ?? 0) >= LIVE_MS)
   if (recording.kind === "game") {
     for (const address of offline) {
@@ -567,11 +696,17 @@ function tick() {
 }
 
 function studyLabel() {
-  return `第 ${study.index + 1} / ${tasks.length} 项 · ${taskLabels[tasks[study.index]]}`
+  return `${study.playerId}　·　第 ${study.index + 1} / ${tasks.length} 项 · ${taskLabels[tasks[study.index]]}`
+}
+
+function studyFields() {
+  return { studyId: study.id, task: tasks[study.index], startTask: study.startTask, resumeOf: study.resumeOf }
 }
 
 function studyScreen(title, detail, action, onClick) {
   studyPanel.hidden = false
+  studyPanel.scrollTop = 0
+  roundReview.hidden = interview.hidden = true
   byId("intent-timer").style.width = "0"
   byId("reference").hidden = true
   byId("study-step").textContent = studyLabel()
@@ -586,9 +721,8 @@ function studyScreen(title, detail, action, onClick) {
 }
 
 function startIntents() {
-  const live = renderDevices(nowMs())
-  if (!Object.keys(selectedHands()).every(address => live.has(address))) {
-    studyDetail.textContent = "请等两枚戒指恢复连接，再点开始。"
+  if (!streamsLive()) {
+    studyDetail.textContent = "请等两枚戒指恢复数据传输，再点开始。"
     return
   }
   byId("reference").hidden = true
@@ -601,8 +735,66 @@ function startIntents() {
 }
 
 function advanceStudy() {
+  enterStage(tasks[study.index + 1])
+}
+
+function saveInterviewDraft() {
+  if (!interview.hidden && study.answers && interviewQuestions[study.question]) {
+    study.answers[interviewQuestions[study.question][0]] = byId("answer").value.trim()
+  }
+}
+let leavingQuestion = false
+async function leaveQuestion(advance = false) {
+  if (leavingQuestion) return false
+  if (interview.hidden || !study?.audio) return true
+  leavingQuestion = true
+  try {
+    const ok = await study.audio.stop()
+    if (!ok && advance) return false
+    study.audio.hide()
+    saveInterviewDraft()
+    return true
+  } finally { leavingQuestion = false }
+}
+for (const btn of switches) btn.addEventListener("click", () => {
+  if (!study || study.jump || pending.length || closeGame.disabled) return
+  byId("stage-current").textContent = studyLabel()
+  stageOptions(jumpStage, tasks, tasks[study.index])
+  stagePicker.showModal()
+})
+byId("stage-cancel").onclick = () => stagePicker.close()
+byId("stage-confirm").onclick = async () => {
+  stagePicker.close()
+  if (!study || study.jump || pending.length || closeGame.disabled) return
+  if (!await leaveQuestion()) return
+  const to = jumpStage.value
+  timeline?.mark("stage-change", { from: tasks[study.index], to })
+  if (!recording) return enterStage(to)
+  // Wait for the current file to be saved, including any partial game judgments.
+  study.jump = to
+  if (recording.kind !== "game") return finish("stage-change")
+  closeGame.disabled = true
+  frame.contentWindow.postMessage({ type: "ringsymphony-capture:stop" }, location.origin)
+  closeTimer = setTimeout(() => finish("stage-change"), 1500)
+}
+
+function enterStage(task) {
+  stagePicker.close()
   if (frame) unloadGame()
-  study.index++
+  study.index = tasks.indexOf(task)
+  study.jump = null
+  rememberStudy()
+  timeline?.mark("stage", { task })
+  feedback.hidden = reflections.hidden = roundReview.hidden = interview.hidden = true
+  for (const btn of switches) btn.hidden = btn.disabled = false
+  if (tasks[study.index] === "interview") {
+    studyScreen("聊聊刚才的两次演奏", "每题可以录音、打字，也可以跳过。仅在点击录音后收音，结束或退出测试时按编号保存在本机。", "", null)
+    study.question = 0
+    study.answers ??= {}
+    interview.hidden = false
+    showQuestion()
+    return
+  }
   if (tasks[study.index] === "intents") {
     studyScreen("现在换你来指挥", "看到金色提示，用你喜欢的方式表达这个意图。每个提示做一次，用哪只手都可以。共 12 次，约 1 分钟。", "开始自然手势", startIntents)
     return
@@ -619,7 +811,6 @@ function advanceStudy() {
     return
   }
   if (tasks[study.index] !== "feedback") return launchGame()
-  video.close()
   studyPanel.scrollTop = 0
   study.startedFeedback = nowMs()
   studyScreen("刚才的体验如何？", "1 表示非常不同意，5 表示非常同意。", "", null)
@@ -627,6 +818,18 @@ function advanceStudy() {
 }
 
 function afterStudySave(data) {
+  if (study.jump) return enterStage(study.jump)
+  if (data.kind === "session" || data.kind === "feedback") {
+    rememberStudy(true)
+    for (const btn of switches) btn.hidden = true
+    video.close()
+  }
+  if (data.kind === "session") {
+    const interrupted = data.reference?.interrupted ? "手部录像有中断，已标记。" : ""
+    studyScreen("测试完成", "动作记录与回答已保存在本机。" + interrupted + "谢谢参与。", "完成", endStudy)
+    byId("study-exit").hidden = true
+    return
+  }
   if (data.kind === "reflection") return advanceStudy()
   if (data.kind === "feedback") {
     studyScreen("测试完成", "你的反馈和动作记录已保存在本机，谢谢参与。", "完成", endStudy)
@@ -636,7 +839,7 @@ function afterStudySave(data) {
   const freeDone = data.task === "free" && data.finishReason === "returned"
   if (data.finishReason !== "complete" && !freeDone) {
     studyScreen("本项中断", "已保留部分记录。请确认两枚戒指都在线，再试一次。", "重新开始本项",
-      data.kind === "game" ? launchGame : startIntents)
+      data.kind === "game" || data.task === "explore" ? launchGame : startIntents)
     return
   }
   if (data.kind === "group") {
@@ -644,6 +847,8 @@ function afterStudySave(data) {
   } else if (data.task === "free") {
     advanceStudy()
   } else {
+    study.lastRun = data.id
+    nextTask.textContent = data.task === "pre" || data.task === "post" ? "继续 · 评价本轮" : "下一项"
     gameStatus.textContent = studyLabel() + (data.gaps.length ? " · 期间有断流，记录已标记" :
       data.quality.recommendRetry ? " · 采样质量偏低，记录已标记" : " · 已保存")
     nextTask.hidden = false
@@ -652,34 +857,130 @@ function afterStudySave(data) {
 }
 
 function endStudy() {
+  stagePicker.close()
+  for (const btn of switches) btn.hidden = true
+  if (timeline) stopSession("stopped")
   video.close()
   study = null
   reflections.hidden = true
   studyPanel.hidden = true
   byId("setup").inert = false
+  participantList()
+  prepareStudy()
   renderDevices(nowMs())
 }
 
+function startSession() {
+  if (!streamsLive()) {
+    studyAction.textContent = "等待双手恢复数据传输 · 点击重试"
+    return
+  }
+  const at = nowMs()
+  const record = study.session = { version: 1, kind: "session", id: study.id, ...studyFields(),
+    protocol: pairedVersion, playerId: study.playerId, hands: selectedHands(), dominantHand: dominantHand.value || null,
+    wearNote: wearNote.value.trim(), startedAt: new Date(at).toISOString(), startAtMs: at,
+    videoConsent: byId("reference-opt").checked, frames: [], ratings: {}, questions: Object.fromEntries(interviewQuestions) }
+  timeline = createStudyRecording(record, nowMs)
+  study.audio = createInterviewAudio(byId, timeline.mark)
+  timeline.mark("consent")
+  video.begin(record, timeline.appendVideo)
+  byId("study-live").hidden = false
+  enterStage(study.startTask)
+}
+
+function stopSession(reason) {
+  const stream = timeline
+  timeline = null
+  byId("study-live").hidden = true
+  byId("record-warning").textContent = ""
+  const record = study.session
+  stream.mark(reason)
+  record.durationMs = Math.round(nowMs() - record.startAtMs)
+  record.finishReason = reason
+  saveInterviewDraft()
+  record.answers = study.answers ?? {}
+  const audio = study.audio
+  audio.hide()
+  const done = video.finish(record)
+  video.close()
+  sessions.set(record.id, async () => {
+    await done
+    await stream.save()
+    await audio.save(record)
+    if (record.videoConsent && !record.videoBytes) record.reference = { interrupted: true }
+  })
+  pending.push(record)
+  void savePending()
+}
+
+for (const [key, text] of [["clarity", "我知道舞台上的提示是什么意思。"], ["control", "乐团的反应符合我的意图。"]]) {
+  const field = document.createElement("fieldset")
+  field.innerHTML = `<legend>${text}</legend><div class="rating">${[1,2,3,4,5].map(n =>
+    `<label><input type="radio" name="${key}" value="${n}" required> ${n}</label>`).join("")}</div>`
+  byId("round-ratings").append(field)
+}
+roundReview.addEventListener("submit", event => {
+  event.preventDefault()
+  const task = tasks[study.index]
+  study.session.ratings[task] = { recordId: study.lastRun, ...Object.fromEntries(new FormData(roundReview)) }
+  timeline.mark("rated", { task, ...study.session.ratings[task] })
+  roundReview.hidden = true
+  advanceStudy()
+})
+
+function showQuestion() {
+  const [key, prompt] = interviewQuestions[study.question]
+  timeline.mark("question", { key })
+  byId("question-number").textContent = `问题 ${study.question + 1} / ${interviewQuestions.length}`
+  byId("question").textContent = prompt
+  byId("answer").value = study.answers[key] ?? ""
+  study.audio.show(key)
+  byId("interview-next").textContent = study.question === interviewQuestions.length - 1 ? "结束记录并保存" : "下一题"
+}
+interview.addEventListener("submit", async event => {
+  event.preventDefault()
+  if (!await leaveQuestion(true)) return
+  if (++study.question < interviewQuestions.length) return showQuestion()
+  interview.hidden = true
+  stopSession("complete")
+})
+
 byId("start-study").addEventListener("click", () => {
   renderDevices(nowMs())
-  if (byId("start-study").disabled || !confirmHealth()) return
-  study = { id: crypto.randomUUID(), index: 0, ...studyPlan() }
+  if (byId("start-study").disabled) return
+  const paired = protocol.value === "paired"
+  study = { id: crypto.randomUUID(), playerId: playerId.value.trim(), tasks: plan.tasks, prompts: plan.prompts,
+    index: plan.tasks.indexOf(startStage.value), startTask: startStage.value, resumeOf: plan.studyId }
   tasks = study.tasks
+  power.refresh()
   byId("manual-setup").open = false
   byId("setup").inert = true
   feedback.reset()
   feedback.hidden = true
   byId("study-exit").hidden = false
-  studyScreen("你会怎样指挥？", "先认识舞台效果，再试试你自己的手势。没有标准答案。之后还有彩排、演出与反馈。戒指数据、游戏表现和回答保存在本机，随时可退出。", "同意并开始", launchGame)
+  studyScreen("你会怎样指挥？", paired ?
+    "看效果、试手势，再演奏两次《卡农》，中间有动作彩排。全程记录双手戒指和游戏表现。访谈可选录音或打字，只有点击录音才会开启麦克风。记录仅保存在本机，可以随时退出。" :
+    "先认识舞台效果，再试试你自己的手势。没有标准答案。之后还有彩排、演出与反馈。戒指数据、游戏表现和回答保存在本机，随时可退出。", "同意并开始", paired ? startSession : () => enterStage(study.startTask))
+  byId("video-scope").textContent = (paired ? "从同意开始到访谈结束，含等待和休息，全程无声录像。" : "只录任务期间的无声画面。") +
+    "保存在本机。请把摄像头对准双手，避开脸和旁人。不勾选也可参加。"
   byId("reference").hidden = false
   studyPanel.scrollTop = 0
 })
-byId("study-exit").addEventListener("click", () => {
+byId("study-exit").addEventListener("click", async () => {
+  if (!await leaveQuestion()) return
   finish("stopped")
   endStudy()
 })
 byId("study-save").addEventListener("click", savePending)
-nextTask.addEventListener("click", advanceStudy)
+nextTask.addEventListener("click", () => {
+  const task = tasks[study.index]
+  if (task !== "pre" && task !== "post") return advanceStudy()
+  unloadGame()
+  studyScreen("这一次演奏感觉如何？", "1 表示非常不同意，5 表示非常同意。", "", null)
+  roundReview.reset()
+  roundReview.hidden = false
+  timeline.mark("round-review", { task, recordId: study.lastRun })
+})
 
 reflections.addEventListener("submit", event => {
   event.preventDefault()
@@ -687,7 +988,7 @@ reflections.addEventListener("submit", event => {
   const responses = study.prompts.slice(0, intents.length).map((intent, i) =>
     ({ intent, hand: data.get("hand" + i), description: data.get("note" + i) }))
   reflections.hidden = true
-  pending.push({ version: 1, kind: "reflection", studyId: study.id, playerId: playerId.value.trim(), hands: selectedHands(),
+  pending.push({ version: 1, kind: "reflection", ...studyFields(), playerId: study.playerId, hands: selectedHands(),
     id: crypto.randomUUID(), startedAt: new Date(study.startedReflection).toISOString(), durationMs: Math.round(nowMs() - study.startedReflection),
     finishReason: "complete", frames: [], responses })
   void savePending()
@@ -707,7 +1008,7 @@ feedback.addEventListener("submit", event => {
   event.preventDefault()
   const answers = Object.fromEntries(new FormData(feedback))
   feedback.hidden = true
-  pending.push({ version: 1, kind: "feedback", studyId: study.id, playerId: playerId.value.trim(), hands: selectedHands(),
+  pending.push({ version: 1, kind: "feedback", ...studyFields(), playerId: study.playerId, hands: selectedHands(),
     id: crypto.randomUUID(), startedAt: new Date(study.startedFeedback).toISOString(),
     durationMs: Math.round(nowMs() - study.startedFeedback), finishReason: "complete", frames: [], answers })
   void savePending()
@@ -719,7 +1020,7 @@ retryGame.addEventListener("click", savePending)
 
 openGame.addEventListener("click", () => {
   renderDevices(nowMs())
-  if (openGame.disabled || !confirmHealth()) return
+  if (openGame.disabled) return
   launchGame()
 })
 
@@ -728,6 +1029,7 @@ function launchGame() {
   gameHands = selectedHands()
   const params = new URLSearchParams({ capture: "1", ...selectedBindings() })
   if (study) params.set("task", tasks[study.index])
+  if (timeline) params.set("protocol", "paired")
   gamePanel.toggleAttribute("data-guided", Boolean(study))
   closeGame.textContent = study ? "退出测试" : "返回采集"
   nextTask.hidden = true
@@ -737,7 +1039,7 @@ function launchGame() {
   frame.src = `/?${params}`
   gamePanel.append(frame)
   gamePanel.hidden = false
-  gameStatus.textContent = "正在打开游戏…"
+  gameStatus.textContent = study ? studyLabel() : "正在打开游戏…"
   gameSave.textContent = ""
   closeGame.focus()
   renderDevices(nowMs())
@@ -754,6 +1056,11 @@ function unloadGame() {
 }
 
 closeGame.addEventListener("click", () => {
+  if (recording?.task === "explore") {
+    finish("stopped")
+    endStudy()
+    return
+  }
   if (study && !recording) endStudy()
   if (!recording) return unloadGame()
   closeGame.disabled = true
@@ -768,8 +1075,34 @@ closeGame.addEventListener("click", () => {
 window.addEventListener("message", (event) => {
   if (!frame || event.source !== frame.contentWindow || event.origin !== location.origin) return
   const data = event.data
+  if (!recording && (data?.type === "ringsymphony-capture:start" ||
+      (data?.type === "ringsymphony-capture:explore" && data.action === "begin")) && !streamsLive(Object.keys(gameHands))) {
+    frame.contentWindow.postMessage({ type: "ringsymphony-capture:stop" }, location.origin)
+    gameStatus.textContent = "戒指数据中断，本次未开始录制，请重试"
+    return
+  }
   if (data?.type === "ringsymphony-capture:ready") {
     gameStatus.textContent = study ? studyLabel() : "选一个关卡或自由指挥，录制会自动开始"
+  } else if (data?.type === "ringsymphony-capture:explore" && timeline && tasks[study.index] === "explore") {
+    if (data.action === "begin" && !recording) {
+      Object.assign(beginRecording("group", gameHands, data.atMs), {
+        exercise: natural.id, performingHand: "both", plannedCount: natural.count, trials: [],
+      })
+    } else if (recording && data.action === "start") {
+      recording.openTrial = { ...data.trial, number: recording.trials.length + 1, shownAtMs: Math.round(data.atMs - recording.startAtMs) }
+      recording.trials.push(recording.openTrial)
+      timeline.mark("intent", { ...data.trial, offsetMs: data.atMs - study.session.startAtMs })
+    } else if (recording?.openTrial && data.action === "effect" && data.trial.number === recording.openTrial.number) {
+      recording.openTrial.effectAtMs = Math.round(data.atMs - recording.startAtMs)
+      timeline.mark("intent-effect", { number: data.trial.number, offsetMs: data.atMs - study.session.startAtMs })
+    } else if (recording?.openTrial && data.action === "end") {
+      recording.openTrial.endedAtMs = Math.round(data.atMs - recording.startAtMs)
+      recording.openTrial = null
+    } else if (recording && data.action === "complete") {
+      recording.effects = data.trials
+      finish(recording.trials.length === natural.count && recording.trials.every(t => t.receivedAtMs != null)
+        ? "complete" : "interrupted")
+    }
   } else if (data?.type === "ringsymphony-capture:tour-done" && study && tasks[study.index] === "tour") {
     advanceStudy()
   } else if (data?.type === "ringsymphony-capture:start" && !recording) {
@@ -777,10 +1110,10 @@ window.addEventListener("message", (event) => {
       game: { level: data.level }, gaps: [], openGaps: new Map(),
     })
     gameSave.textContent = ""
-    gameStatus.textContent = "录制中"
+    gameStatus.textContent = study ? studyLabel() : "录制中"
   } else if (data?.type === "ringsymphony-capture:finish" && recording?.id === data.id) {
-    finish(data.reason, data.game)
-    if (data.reason === "stopped" && study) endStudy()
+    finish(study?.jump ? "stage-change" : data.reason, data.game)
+    if (data.reason === "stopped" && study && !study.jump) endStudy()
   } else if (data?.type === "ringsymphony-capture:closed") {
     unloadGame()
   }
@@ -808,10 +1141,11 @@ scope.addEventListener("change", () => {
   renderDevices(nowMs())
 })
 document.addEventListener("visibilitychange", () => {
+  timeline?.mark(document.hidden ? "hidden" : "visible")
   if (document.hidden && recording?.kind === "group") finish("page-hidden")
 })
 window.addEventListener("beforeunload", event => {
-  if (!recording && !pending.length) return
+  if (!recording && !pending.length && !timeline) return
   event.preventDefault()
   event.returnValue = ""
 })

@@ -53,7 +53,8 @@ const captureParams = new URLSearchParams(window.location?.search)
 const captureHost = captureParams.get("capture") === "1" && window.parent !== window ? window.parent : null
 const captureHands = captureHost && { left: captureParams.get("left"), right: captureParams.get("right") }
 const requestedTask = captureHost && captureParams.get("task")
-const task = ["tour", "rehearsal", "rhythm", "right", "left", "both", "joy", "free"].includes(requestedTask) ? requestedTask : null
+const task = ["tour", "explore", "pre", "post", "rehearsal", "rhythm", "right", "left", "both", "joy", "free"].includes(requestedTask) ? requestedTask : null
+const pairedRun = task === "pre" || task === "post"
 const guidedLevel = task && task !== "free"
 const singleHand = task === "rhythm" ? "right" : ["right", "left"].includes(task) ? task : null
 const rhythmRule = () => task ? task === "rhythm" : document.querySelector("#rule").value === "rhythm"
@@ -167,6 +168,9 @@ function levelButton(icon, tone, title, detail, tag, onClick) {
 }
 if (task) {
   const [title, detail] = {
+    explore: ["你会怎样指挥？", "先听一种效果，再按直觉表达两次。用哪只手都可以。乐团会按节拍回应，Get! 表示已采集，本环节不评分。"],
+    pre: ["第一次演奏", "跟随《卡农》的箭头和舞台口令指挥。错过一拍也请继续。"],
+    post: ["第二次演奏", "跟随《卡农》的箭头和舞台口令指挥。错过一拍也请继续。"],
     tour: ["看懂舞台", "打开声音。先看看乐团的变化，无需做动作。每个效果都可以重播。"],
     rehearsal: ["跟着指挥手试一试", "先看示范，看到「轮到你了」再做。可以重看或跳过，彩排不计分。"],
     rhythm: ["右手 · 节奏优先", "箭头落到判定线时挥一拍，方向自选。方向相符另记奖励，不影响节奏评分。"],
@@ -179,13 +183,16 @@ if (task) {
   document.querySelector("#home h1").textContent = title
   document.querySelector("#home .intro").textContent = detail
   document.body.dataset.guided = task
-  if (task === "tour" || task === "rehearsal") {
-    levelButton("♪", "var(--mint)", task === "tour" ? "开始看效果" : "开始彩排", "点击进入舞台", "", () => beginLesson(task === "tour"))
+  if (pairedRun || task === "explore") view.setAttribute("aria-label", "乐团舞台")
+  if (task === "tour" || task === "explore" || task === "rehearsal") {
+    const listen = task !== "rehearsal"
+    levelButton("♪", "var(--mint)", listen ? "开始看效果" : "开始新手教程", "点击进入舞台", "", () => beginLesson(listen))
   } else {
-    const music = task === "joy" ? PIECES.find(p => p.id === "joy") : STUDIES[0]
+    const piece = pairedRun ? "canon" : task === "joy" ? "joy" : null
+    const music = piece ? PIECES.find(p => p.id === piece) : STUDIES[0]
     levelButton("♫", "var(--mint)", task === "free" ? "自由指挥 · 萨蒂" : music.title,
       task === "free" ? "进入舞台" : "点击开始 · 只用戒指操作", "", task === "free" ? beginFree :
-        task === "joy" ? () => beginPiece(music) : () => begin(music))
+        piece ? () => beginPiece(music) : () => begin(music))
   }
 } else {
   STUDIES.forEach((study, i) => levelButton(["♪", "♩", "♬"][i], ["var(--pink)", "var(--sky)", "var(--butter)"][i], study.title, study.blurb, study.tag, () => begin(study)))
@@ -200,7 +207,7 @@ const lessonRepeat = document.querySelector("#lesson-repeat")
 const lessonPlaying = new Set()
 const lessonSelected = new Set()
 const lessonKeys = { ArrowDown: ["beat", "right", "down"], ArrowRight: ["beat", "right", "right"],
-  "1": ["strike", "left"], e: ["palm", "left", "up"], d: ["palm", "left", "down"], g: ["fist", "right"] }
+  "1": ["strike", "left"], c: ["circle", "left"], r: ["palm", "right", "up"], d: ["palm", "left", "down"], g: ["fist", "right"] }
 
 function playExample(key, action) {
   const apply = action === "apply"
@@ -212,7 +219,7 @@ function playExample(key, action) {
     setDynamics(key === "up" ? 0.42 : key === "down" ? 1.32 : 0.9, 0.18)
   } else if (key === "point") lessonPlaying.add("violin")
   else if (key === "select") { lessonSelected.add("violin"); lessonSelected.add("flute") }
-  else if (key === "up" || key === "down") setDynamics(key === "up" ? 1.45 : 0.36, 1.15)
+  else if (key === "up" || key === "down") setDynamics(key === "up" ? 1.45 : 0.36, 1.45)
   else if (key === "cut") lessonPlaying.clear()
   for (const part of PARTS) setPart(part, lessonPlaying.has(part))
 }
@@ -220,15 +227,17 @@ function playExample(key, action) {
 function showLesson(state) {
   const tour = mode === "tour"
   const { key, index, total, phase, title, message, direction, canAdvance } = state
-  const stage = tour ? "看效果 · 听变化" : { demo: "先看示范", try: "轮到你了", success: "完成" }[phase]
+  const sampling = phase === "ready" || phase === "act"
+  const stage = sampling ? "自由尝试 · 不计分" : tour ? "看效果 · 听变化" : { demo: "先看示范", try: "轮到你了", success: "完成" }[phase]
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text }
   lessonBox.dataset.phase = phase
+  document.querySelector("#lesson-get").hidden = !state.received
   put(document.querySelector("#lesson-progress"), `${index + 1} / ${total}　·　${stage}`)
   put(document.querySelector("#lesson-title"), title)
   put(document.querySelector("#lesson-note"), message)
   lessonNext.hidden = !canAdvance
-  lessonRepeat.hidden = phase === "success"
-  put(lessonNext, tour ? index + 1 === total ? "我看懂了" : "下一个效果" : "暂时跳过")
+  lessonRepeat.hidden = sampling || phase === "success"
+  put(lessonNext, task === "explore" ? "我来试两次" : tour ? index + 1 === total ? "我看懂了" : "下一个效果" : "暂时跳过")
   put(cueHintEl, direction ? direction === "right" ? "右手　→" : "右手　↓" : "")
   const mix = Object.fromEntries(PARTS.map(part => [part, { on: lessonPlaying.has(part),
     selected: lessonSelected.has(part), pending: key === "point" && !lessonPlaying.has(part) && part === "violin",
@@ -238,22 +247,32 @@ function showLesson(state) {
   hud.update(mix)
   const t = Math.max(0, songSeconds())
   const beat = t / 0.75
+  const flight = state.flight
+  world.syncBeats?.(flight?.now ?? 0, flight?.cues ?? [], 0.75, false, flight?.pulse ?? 0)
   beatDots.forEach((dot, i) => dot.classList.toggle("active", Math.floor(beat) % 4 === i))
   const level = currentDynamics()
-  const amount = ["up", "down"].includes(key) ? (level - 0.3) / 1.2 : key === "beat" ? 1 - beat % 1 : state.progress
-  displayEffect(key, amount, "", tour)
+  const amount = state.lift ?? (key === "beat" ? 1 - beat % 1 : state.progress)
+  const guide = phase === "try" && state.lift != null ? (key === "up" ? "抬掌 · 渐强 ↑" : "压掌 · 渐弱 ↓") : ""
+  displayEffect(key, amount, guide, tour, state.lift != null)
   const pointing = key === "point" && !lessonPlaying.has("violin")
   const prompt = pointing ? { kind: "point", part: "violin" } :
+    key === "select" && !lessonSelected.size ? { kind: "circle", parts: ["flute", "violin"] } :
+    key === "cut" && lessonPlaying.size ? { kind: "cut", parts: [...lessonPlaying] } :
     key === "up" || key === "down" ? { kind: "swell", dir: key, parts: "all",
       progress: key === "up" ? amount : 1 - amount, lift: amount } : null
   world.update(t, lessonPlaying, { selected: lessonSelected, pending: new Map(), prompt,
     pointCues: pointing ? new Map([["violin", state.progress]]) : null, hideHands: tour,
-    dynamics: level, beatPhase: beat % 1 })
+    demoPalm: !tour && state.lift != null ? state.hand : null,
+    arrive: state.progress, dynamics: level, beatPhase: beat % 1 })
 }
 
-async function beginLesson(tour) {
-  if (!tour && !captureCanStart()) return
+async function beginLesson(tour, tutorial = false) {
+  if (ring.prepare && !await ring.prepare(toast)) return
+  if ((!tour || task === "explore") && !captureCanStart()) return
   stopLevel()
+  lesson = null
+  document.querySelector("#lesson-fast").hidden = !(tutorial && tour)
+  document.querySelector("#lesson-play").hidden = document.querySelector("#lesson-home").hidden = true
   resetHandInput()
   chart = null
   world.reset()
@@ -272,6 +291,7 @@ async function beginLesson(tour) {
   hintEl.textContent = ""
   statusEl.textContent = tour ? "舞台导览" : "互动彩排"
   lessonNext.hidden = lessonRepeat.hidden = true
+  document.querySelector("#lesson-get").hidden = true
   document.querySelector("#lesson-progress").textContent = statusEl.textContent
   document.querySelector("#lesson-title").textContent = "准备音色"
   document.querySelector("#lesson-note").textContent = ""
@@ -283,14 +303,30 @@ async function beginLesson(tour) {
     return
   }
   if (!tour) startCapture({ title: "互动彩排" })
+  const explore = task === "explore"
+  if (explore) captureMessage("explore", { action: "begin", atMs: performance.timeOrigin + performance.now() })
   lesson = createLesson({ tour, now: () => performance.now(), live: hand => ring.input.live(hand), ringOnly: Boolean(task),
-    play: playExample, show: showLesson,
-    pose: (key, dir) => world.pose(key === "beat" || key === "cut" ? "right" : "left",
-      { beat: "beat", cut: "fist", up: "palm", down: "palm", point: "point" }[key], key === "point" ? "violin" : dir),
+    sample: explore ? (action, trial) => captureMessage("explore", { action, trial, atMs: performance.timeOrigin + performance.now() }) : null,
+    beatNow: () => songSeconds() * 1000, play: playExample, show: showLesson,
+    pose: (key, dir, hand) => world.pose(hand,
+      { beat: "beat", cut: "fist", up: "palm", down: "palm", point: "point", select: "circle" }[key], key === "point" ? "violin" : dir),
     finish: trials => {
+      if (tutorial && tour) return void beginLesson(false, true)
       if (capturedRun) capturedRun.practice = trials
-      if (tour && task) captureMessage("tour-done")
+      if (explore) captureMessage("explore", { action: "complete", trials })
+      else if (tour && task) captureMessage("tour-done")
       finishCapture("complete")
+      if (tutorial) {
+        stopLevel()
+        displayEffect(null)
+        const done = trials.filter(t => !t.skipped).length
+        document.querySelector("#lesson-progress").textContent = `已练习 ${done} / ${trials.length} 项`
+        document.querySelector("#lesson-title").textContent = "准备上台"
+        document.querySelector("#lesson-note").textContent = "箭头触线时挥拍。留意声部加入和音量变化，错过一拍也可以继续。"
+        lessonRepeat.hidden = lessonNext.hidden = true
+        document.querySelector("#lesson-play").hidden = document.querySelector("#lesson-home").hidden = false
+        return
+      }
       goHome()
       if (task && !tour) {
         homeEl.hidden = true
@@ -303,10 +339,15 @@ async function beginLesson(tour) {
 }
 lessonNext.addEventListener("click", () => lesson?.next())
 lessonRepeat.addEventListener("click", () => lesson?.repeat())
+document.querySelector("#tutorial").addEventListener("click", () => beginLesson(true, true))
+document.querySelector("#lesson-fast").addEventListener("click", () => beginLesson(false, true))
+document.querySelector("#lesson-home").addEventListener("click", () => goHome())
+document.querySelector("#lesson-play").addEventListener("click", () => { goHome(); begin(STUDIES[0]) })
 document.querySelector("#tour").addEventListener("click", () => beginLesson(true))
 document.querySelector("#rehearse").addEventListener("click", () => beginLesson(false))
 
 function setMode(next) {
+  ring.setActive?.(next !== "home" && next !== "result")
   displayEffect(null)
   if (next !== "playing") combo.hidden = true
   lessonBox.hidden = !["rehearsal","tour"].includes(next)
@@ -334,7 +375,7 @@ function setMode(next) {
   playEl.hidden = next === "home"
   resultEl.hidden = next !== "result"
   hintEl.hidden = next === "home" || next === "result"
-  exitEl.hidden = next === "home" || (task && next === "result")
+  exitEl.hidden = next === "home" || (task && next === "result") || task === "explore" || pairedRun
   exitEl.textContent = task === "free" ? "结束体验" : "返回"
   delete cueHintEl.dataset.point
   if (conductEl && next !== "playing" && next !== "count-in") conductEl.hidden = true
@@ -376,6 +417,7 @@ function startCapture(study) {
     level: { title: study.title, bpm: practice ? 80 : free ? FREE_BPM : chart.bpm, meter: practice ? 4 : free ? FREE_METER : chart.meter,
       mode: practice ? "rehearsal" : free ? "free" : "level" },
     settings: {
+      ...(pairedRun && { pairedRun: task, prompts: "game", piece: study.id }),
       rule: practice || free ? null : rhythmRule() ? "rhythm" : "direction",
       latencyMs: Math.round(settings.latency * 1000),
       ringCompensationMs: Math.round(ring.input.compensation * 1000),
@@ -1097,7 +1139,7 @@ function onRing(event) {
   else if (event.type === "palm") playPalm(event.dir, at, event.hand, true)
   else if (event.hand === "left" && event.type === "strike") {
     // Without a camera the strike cannot say who is pointed at, so it answers whichever entrance is due.
-    const target = chart?.entries ? aimedSection() : null
+    const target = chart?.entries && camera.hand?.("left") ? aimedSection() : null
     const found = target ? null : nearest(at, "left", "cue")
     if (target) playPoint(target, at)
     else if (found) playPoint(found.cue.part, at)
@@ -1118,6 +1160,8 @@ function ringPreviewDue(hand, age, dir) {
 
 const ring = startRing({
   boundHands,
+  // Do not reuse an earlier player's calibration, direction mode or personal offset.
+  storage: pairedRun || (task && captureParams.get("protocol") === "paired") ? null : undefined,
   onGesture: onRing,
   previewDue: ringPreviewDue,
   onPreview: ({ hand, age, dir }) => {
@@ -1165,7 +1209,10 @@ if (!captureHost) {
 } else {
   cameraPanel.render()
   window.addEventListener("message", event => {
-    if (event.source === captureHost && event.origin === window.location.origin && event.data?.type === "ringsymphony-capture:stop") {
+    if (event.source !== captureHost || event.origin !== window.location.origin) return
+    if (event.data?.type === "ringsymphony-capture:received" && task === "explore") {
+      lesson?.acknowledge(event.data.number)
+    } else if (event.data?.type === "ringsymphony-capture:stop") {
       finishCapture("stopped")
       goHome()
       captureMessage("closed")
@@ -1242,7 +1289,7 @@ function finish() {
   achievement.textContent = valid < total ? "" : counts.perfect === total ? rhythmRule() ? "节奏完美" : "完美演出 · 全 Perfect"
     : counts.good <= goodLimit ? "卓越演出 · 全命中" : "全命中"
   const tip = document.querySelector("#result-tip")
-  tip.textContent = task ? (rhythmRule() ? `节奏模式 · 方向奖励 ×${directionBonus}` : "本项已结束 · 保存后点击下一项") :
+  tip.textContent = task && !pairedRun ? (rhythmRule() ? `节奏模式 · 方向奖励 ×${directionBonus}` : "本项已结束 · 保存后点击下一项") :
     partial ? "双手重音时，两侧箭头要同时落下。" :
     !rhythmRule() && unclear > wrong ? "有挥拍没读出方向，试试让起手和落点更分明。" :
     !rhythmRule() && wrong ? "节奏到了，方向还可以更准。跟着箭头的朝向挥拍。" :
@@ -1363,11 +1410,12 @@ function updateLevelHints(left, right) {
     if (chart.entries) hints.push(left ? rhythmRule() ? "左手指环 · 跟拍" : "左手指环 · 按箭头挥拍" : "I / J / K / L · 左手打拍")
   }
   if (cues.some(cue => cue.kind === "cue")) hints.push(left ? "左手前指 · 点名" : "点击乐手 · 点名")
+  if (cues.some(cue => cue.kind === "circle")) hints.push(left ? "左手画一整圈 · 圈选" : "鼠标画圈 · 圈选")
   if (cues.some(cue => cue.kind === "dynamics")) {
     hints.push(`渐强 / 渐弱 · ${left ? "左手抬压掌" : "左手 E / D"} · ${right ? "右手抬压掌" : "右手 R / V"}`)
   }
   if (chart.entries) hints.push(left || right ? "握拳 · 收束" : "G · 收束")
-  if (guidedLevel) {
+  if (guidedLevel && (!pairedRun || !left || !right)) {
     const required = singleHand ? [singleHand] : ["left", "right"]
     const missing = required.filter(hand => !ring.input.live(hand))
     hintEl.textContent = missing.length ? "戒指断流，请检查连接后重试" :
@@ -1386,6 +1434,7 @@ function startLevelHints() {
 }
 
 async function begin(study = lastStudy) {
+  if (ring.prepare && !await ring.prepare(toast)) return
   if (!captureCanStart()) return
   const ringSnapshot = ring.input?.snapshot()
   // Only the template classifier needs calibration; the absolute one has nothing to be ready for,
@@ -1444,6 +1493,7 @@ async function begin(study = lastStudy) {
 }
 
 async function beginPiece(piece) {
+  if (ring.prepare && !await ring.prepare(toast)) return
   if (!captureCanStart()) return
   lastStudy = piece
   ring.clearTiming()
@@ -1485,6 +1535,7 @@ async function beginPiece(piece) {
 // ---------- Free conducting ----------
 
 async function beginFree() {
+  if (ring.prepare && !await ring.prepare(toast)) return
   if (!captureCanStart()) return
   freeStep = 0
   stopLevel()
@@ -1979,7 +2030,7 @@ function loop() {
   const effect = preparing ? nextGesture.direction : prompt?.kind === "swell" ? prompt.dir
     : prompt?.kind === "circle" ? "select" : prompt?.kind
   const amount = preparing ? Number(effect === "down") : prompt?.kind === "swell" ? prompt.lift : arrive
-  displayEffect(effect, amount, prompt?.kind === "circle" ? "选中并起奏" : "")
+  displayEffect(effect, amount, prompt?.kind === "circle" ? "圈选声部" : "")
   const scoreLine = conductLine(now)
   lane.update(now, chart, world.screenPositions())
   const aimed = aimedSection()
@@ -2126,7 +2177,7 @@ view.addEventListener("pointerdown", (event) => {
   if (FREE_HANDS.some(hand => ringLassos[hand])) return
   if (mode === "free") resetCameraLassos()
   view.setPointerCapture(event.pointerId)
-  const circle = chart?.entries && (mode === "playing" || mode === "count-in") && nearest(inputNow(), "left", "circle")
+  const circle = manual("left") && chart?.entries && (mode === "playing" || mode === "count-in") && nearest(inputNow(), "left", "circle")
   pointer = { x: event.clientX, y: event.clientY, left: event.offsetX < view.clientWidth / 2, trail: mode === "free" || circle ? [local(event)] : null }
   mouseX = event.offsetX
 })
